@@ -832,6 +832,29 @@
             max-width: 100%;
             box-sizing: border-box;
             overflow: hidden;
+            /* overflow:hidden makes this flex item's minimum height 0, so a
+               long hike list shrinks the row away and clips Import GPX. */
+            flex-shrink: 0;
+        }
+
+        /* Keep the History header and Import GPX on screen. Only the hike
+           list scrolls, including after a long list is flung on iPhone. */
+        #view-history {
+            overflow: hidden;
+        }
+
+        #view-history > .brand-header {
+            flex-shrink: 0;
+        }
+
+        #history-list {
+            flex: 1 1 auto;
+            min-height: 0;
+            overflow-x: hidden;
+            overflow-y: auto;
+            overscroll-behavior: contain;
+            touch-action: pan-y;
+            -webkit-overflow-scrolling: touch;
         }
 
         .import-gpx {
