@@ -2,6 +2,7 @@ import { firebaseConfig } from "./firebase-config.js";
 import { createTrackerSync } from "./cloud-sync.js";
 import { createHikeId, hikePhotoAddBlock, hikePhotoList, MAX_HIKE_PHOTOS, visibleFingerprint } from "./sync-model.js";
 import * as photoZoom from "./photo-zoom.js";
+import { formatDisplayDate, formatHikeTitleDate, DISPLAY_DATE_FORMAT } from "./dates.js";
 import { hikeFromGpx, prepareGpxDownload, trackAvailability } from "./gpx.js";
 import {
     ACTIVE_RECORDING_KEY,
@@ -42,6 +43,9 @@ const sync = createTrackerSync({
     },
 });
 
+window.DISPLAY_DATE_FORMAT = DISPLAY_DATE_FORMAT;
+window.formatDisplayDate = formatDisplayDate;
+window.formatHikeTitleDate = formatHikeTitleDate;
 window.createHikeId = () => createHikeId();
 window.MAX_HIKE_PHOTOS = MAX_HIKE_PHOTOS;
 window.hikePhotoList = hikePhotoList;

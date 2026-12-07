@@ -1,3 +1,5 @@
+import { formatDisplayDate } from "./dates.js";
+
 const GPX_NS = "http://www.topografix.com/GPX/1/1";
 
 export function escapeXml(value) {
@@ -211,9 +213,7 @@ export function hikeFromGpx(xml, options = {}) {
 }
 
 function formatHikeDate(epochMs) {
-    const date = new Date(epochMs);
-    if (Number.isNaN(date.getTime())) return "";
-    return date.toLocaleDateString();
+    return formatDisplayDate(epochMs);
 }
 
 function finiteNow(value) {
