@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
+import { formatDisplayDate } from "../js/dates.js";
 import { summarizeEdition4 } from "../js/edition4-scores.js";
 import { buildGpx, hikeFromGpx, nameFromFilename, parseGpx, trackDistanceKm } from "../js/gpx.js";
 import { normalizeState } from "../js/sync-model.js";
@@ -35,7 +36,8 @@ test("a downloaded GPX imports as a hike with the same track, name, and duration
     assert.equal(imported.hike.distance, trackDistanceKm(imported.hike.points).toFixed(2));
     const km = Number(imported.hike.distance);
     assert.ok(km > 0.1 && km < 0.2, imported.hike.distance);
-    assert.ok(imported.hike.date);
+    assert.equal(imported.hike.date, formatDisplayDate(imported.hike.createdAt));
+    assert.match(imported.hike.date, /^\d{2}\/\d{2}\/\d{4}$/);
 
     const stored = normalizeState({ hikes: [imported.hike] }).hikes[0];
     assert.equal(stored.id, "hike_import_1");
@@ -57,6 +59,8 @@ test("GPX import reads namespaced tracks, routes, and filenames", () => {
     assert.equal(watch.hike.name, "大帽山");
     assert.equal(watch.hike.comment, "Morning & clear");
     assert.equal(watch.hike.duration, 3600);
+    assert.equal(watch.hike.date, formatDisplayDate(watch.hike.createdAt));
+    assert.match(watch.hike.date, /^\d{2}\/\d{2}\/\d{4}$/);
     assert.equal(watch.hike.points.length, 2);
     assert.notEqual(watch.hike.points[0][0], 1);
 

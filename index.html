@@ -2930,9 +2930,43 @@
             ]);
         }
 
+        function displayDate(value) {
+            if (typeof window.formatDisplayDate === "function") return window.formatDisplayDate(value);
+            return value == null ? "" : String(value);
+        }
+
+        function displayHikeDate(hike) {
+            const stored = hike && hike.date != null ? String(hike.date).trim() : "";
+            const formatted = stored ? displayDate(stored) : "";
+            if (/^\d{2}\/\d{2}\/\d{4}$/.test(formatted)) return formatted;
+            const created = Number(hike && hike.createdAt);
+            if (Number.isFinite(created) && created >= 1e11) {
+                const fromInstant = displayDate(created);
+                if (/^\d{2}\/\d{2}\/\d{4}$/.test(fromInstant)) return fromInstant;
+            }
+            return formatted;
+        }
+
+        function displayCompletionDate(weekId) {
+            const linked = hikeHistory.find((item) => item && Number(item.weekId) === Number(weekId));
+            if (linked) {
+                const fromHike = displayHikeDate(linked);
+                if (fromHike) return fromHike;
+            }
+            const stored = completionDates[weekId];
+            return stored ? displayDate(stored) : "";
+        }
+
+        function shownHikeName(name) {
+            const text = name == null ? "" : String(name);
+            if (typeof window.formatHikeTitleDate === "function") return window.formatHikeTitleDate(text);
+            return text;
+        }
+
         async function saveHike() {
-            const currentDateStr = new Date().toLocaleDateString();
-            const defaultName = `Hike - ${currentDateStr} ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+            const savedAt = new Date();
+            const currentDateStr = displayDate(savedAt);
+            const defaultName = `Hike - ${currentDateStr} ${savedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
             
             const newHike = {
                 id: typeof window.createHikeId === 'function' ? window.createHikeId() : `hike_${Date.now()}`,
@@ -2945,7 +2979,7 @@
                 comment: "",
                 photo: null,
                 weekId: null,
-                createdAt: Date.now()
+                createdAt: savedAt.getTime()
             };
 
             hikeHistory.unshift(newHike);
@@ -3001,7 +3035,7 @@
             
             hk100Data.forEach(item => {
                 const isDone = completedChallenges[item.id] === true;
-                const compDate = completionDates[item.id] || '';
+                const compDate = displayCompletionDate(item.id);
                 
                 const card = document.createElement('div');
                 card.className = `peak-card${isDone ? ' is-done' : ''}`;
@@ -3151,9 +3185,9 @@
                 card.innerHTML = `
                     <div class="hike-top">
                         <div>
-                            <h3>${escapeHtml(hike.name || "Hike Route")}</h3>
+                            <h3>${escapeHtml(shownHikeName(hike.name) || "Hike Route")}</h3>
                             <div class="hike-date">
-                                <span>${escapeHtml(hike.date)}</span>
+                                <span>${escapeHtml(displayHikeDate(hike))}</span>
                                 ${weatherHtml}
                             </div>
                         </div>
@@ -3305,7 +3339,7 @@
             let hike = hikeHistory.find(h => String(h.id) === String(id));
             if (!hike) return;
             
-            document.getElementById('edit-route-name').value = hike.name || '';
+            document.getElementById('edit-route-name').value = shownHikeName(hike.name || "");
             document.getElementById('edit-comment').value = hike.comment || '';
             const storedPhotos = hikePhotos(hike);
             currentEditPhotos = storedPhotos.filter((src) => safeImageSrc(src));
@@ -3411,7 +3445,10 @@
                     delete completionDates[oldWeekId];
                 }
 
-                hikeHistory[index].name = document.getElementById('edit-route-name').value.trim() || "Hike Route";
+                const typedName = document.getElementById('edit-route-name').value.trim();
+                const originalName = hikeHistory[index].name || "";
+                const shownName = shownHikeName(originalName).trim();
+                hikeHistory[index].name = (typedName === shownName ? String(originalName).trim() : typedName) || "Hike Route";
                 hikeHistory[index].comment = document.getElementById('edit-comment').value.trim();
                 writeHikePhotos(hikeHistory[index], currentEditPhotos.concat(currentEditHiddenPhotos));
                 hikeHistory[index].weekId = selectedWeekId ? parseInt(selectedWeekId) : null;
