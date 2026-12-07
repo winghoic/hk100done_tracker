@@ -30,6 +30,7 @@
             --cream: #fffaf0;
             --ink-soft: #5c4630;
             --mountain: #323940;
+            --you-are-here: #007aff;
         }
         html {
             height: 100%;
@@ -1288,6 +1289,10 @@
             display: none;
         }
         
+        .leaflet-div-icon.current-pos-icon {
+            background: transparent;
+            border: none;
+        }
         .leaflet-popup-content-wrapper {
             background: var(--navy) !important;
             color: var(--cream) !important;
@@ -1857,6 +1862,7 @@
         let geoWatchId = null;
         let recordingPaused = false;
         let lastFixAt = 0;
+        let lastTrackFix = null;
         let hiddenAt = 0;
         let wakeLockSentinel = null;
         let wakeLockToken = 0;
@@ -2402,13 +2408,21 @@
             }).addTo(target);
         }
 
-        function hikerIcon() {
+        function locationDotIcon(color) {
             return L.divIcon({
-                html: '<div class="w-5 h-5 rounded-full border-4 border-white shadow-md" style="background:#c81018"></div>',
+                html: '<div class="w-5 h-5 rounded-full border-4 border-white shadow-md" style="background:' + color + '"></div>',
                 className: 'current-pos-icon',
                 iconSize: [20, 20],
                 iconAnchor: [10, 10]
             });
+        }
+
+        function hikerIcon() {
+            return locationDotIcon('var(--red)');
+        }
+
+        function mapLocationIcon() {
+            return locationDotIcon('var(--you-are-here)');
         }
 
         function initMap() {
@@ -2565,27 +2579,28 @@
 
             if (map) {
                 if (!currentPositionMarker) {
-                    currentPositionMarker = L.marker(latLng, { icon: hikerIcon() }).addTo(map);
+                    currentPositionMarker = L.marker(latLng, {
+                        icon: mapLocationIcon(),
+                        zIndexOffset: 1000
+                    }).addTo(map);
                 } else {
                     currentPositionMarker.setLatLng(latLng);
                 }
             }
 
             if (isTracking) {
-                if (source === 'sample' && positions.length) {
-                    const lastPos = positions[positions.length - 1];
-                    if (calculateDistance(lastPos[0], lastPos[1], lat, lng) < 0.003) {
-                        paintRecordTrack();
-                        return;
-                    }
+                const decision = trackDecision(position, source, lat, lng);
+                if (!decision.accept) {
+                    paintRecordTrack();
+                    return;
                 }
                 if (positions.length > 0) {
-                    const lastPos = positions[positions.length - 1];
-                    distance += calculateDistance(lastPos[0], lastPos[1], lat, lng);
+                    distance += decision.distanceKm;
                     const distanceEl = document.getElementById('distance-display');
                     if (distanceEl) distanceEl.innerText = distance.toFixed(2);
                 }
                 positions.push(latLng);
+                noteKeptFix(lat, lng, position.timestamp);
                 if (trackLayer) trackLayer.setLatLngs(positions);
                 scheduleRecordingPersist();
             }
@@ -2594,6 +2609,32 @@
             else if (activeTab === 'record' && positions.length === 0 && recordMap && lastFix && !recordIdleFramed) {
                 frameRecordMap();
             }
+        }
+
+        function noteKeptFix(lat, lng, timestamp) {
+            const ts = Number(timestamp);
+            lastTrackFix = {
+                latitude: lat,
+                longitude: lng,
+                timestamp: Number.isFinite(ts) ? ts : null
+            };
+        }
+
+        function trackDecision(position, source, lat, lng) {
+            const api = window.recordingSession;
+            if (api && typeof api.decideTrackPoint === 'function') {
+                return api.decideTrackPoint({
+                    latitude: lat,
+                    longitude: lng,
+                    accuracy: position.coords.accuracy,
+                    timestamp: position.timestamp
+                }, lastTrackFix);
+            }
+            if (!positions.length) return { accept: true, distanceKm: 0 };
+            const lastPos = positions[positions.length - 1];
+            const distanceKm = calculateDistance(lastPos[0], lastPos[1], lat, lng);
+            if (source === 'sample' && distanceKm < 0.003) return { accept: false, distanceKm };
+            return { accept: true, distanceKm };
         }
 
         function handleError(error) {
@@ -2854,6 +2895,12 @@
             const snap = api.read(recordingStores(), Date.now());
             if (!snap) return;
             positions = snap.positions.map(point => [point[0], point[1]]);
+            if (positions.length) {
+                const last = positions[positions.length - 1];
+                noteKeptFix(last[0], last[1], null);
+            } else {
+                lastTrackFix = null;
+            }
             distance = snap.distance;
             duration = snap.duration;
             startTime = snap.startTime;
@@ -2879,6 +2926,7 @@
             isTracking = true;
             recordingPaused = false;
             positions = [];
+            lastTrackFix = null;
             distance = 0;
             duration = 0;
             showRecordingStatus('');

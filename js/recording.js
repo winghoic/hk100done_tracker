@@ -2,6 +2,17 @@ export const ACTIVE_RECORDING_KEY = "hk100_active_recording_v1";
 export const RECORDING_MAX_AGE_MS = 18 * 60 * 60 * 1000;
 export const BACKGROUND_NOTE_AFTER_MS = 2000;
 export const FIX_STALE_MS = 8000;
+// Same 3 m gate the backup sampler already used. Applied to the live watch too,
+// so a stationary GPS scribble is not stored as part of the route.
+export const TRACK_MIN_MOVE_KM = 0.003;
+// Cell and Wi-Fi fixes are often hundreds of meters off the trail. Canopy GPS
+// on a Hong Kong ridge is usually well inside 100 m, so this only drops the
+// fixes that jump the line off the path.
+export const TRACK_MAX_ACCURACY_M = 100;
+// Implied speed above this is a teleport, not a hiker (54 km/h). A screen-lock
+// gap at walking pace stays under it and is still joined. iOS was not sampling
+// while the page was hidden, so that join is a straight chord.
+export const TRACK_MAX_SPEED_MPS = 15;
 
 export const BACKGROUND_RECORDING_NOTE =
     "Page was in the background. The track already recorded is kept, and GPS is on again.";
@@ -22,6 +33,35 @@ export function fixIsStale(lastFixAt, nowMs, staleMs = FIX_STALE_MS) {
     const now = Number(nowMs);
     if (!Number.isFinite(last) || last <= 0 || !Number.isFinite(now)) return true;
     return now - last >= staleMs;
+}
+
+// Whether a new GPS fix should be appended to the recorded line.
+// The on-screen position marker is updated separately and is not affected.
+// Stored points stay [lat, lng]; nothing here rewrites a saved hike.
+export function decideTrackPoint(fix, previous) {
+    const point = finiteLatLng(fix);
+    if (!point) return trackDecision(false, "invalid", 0);
+
+    const poor = isPoorAccuracy(fix);
+    const prior = finiteLatLng(previous);
+    if (!prior) return trackDecision(!poor, poor ? "accuracy" : "first", 0);
+
+    const distanceKm = haversineKm(prior.latitude, prior.longitude, point.latitude, point.longitude);
+    if (poor) return trackDecision(false, "accuracy", distanceKm);
+
+    const prevTs = finiteTimestamp(previous.timestamp);
+    const nextTs = finiteTimestamp(fix.timestamp);
+    if (prevTs != null && nextTs != null && nextTs + 1000 < prevTs) {
+        return trackDecision(false, "stale", distanceKm);
+    }
+    if (distanceKm < TRACK_MIN_MOVE_KM) return trackDecision(false, "jitter", distanceKm);
+
+    if (prevTs != null && nextTs != null && nextTs > prevTs) {
+        const seconds = (nextTs - prevTs) / 1000;
+        const speed = (distanceKm * 1000) / seconds;
+        if (speed > TRACK_MAX_SPEED_MPS) return trackDecision(false, "spike", distanceKm);
+    }
+    return trackDecision(true, "move", distanceKm);
 }
 
 export function recordingResumePlan({ tracking, paused, visibility, hiddenMs = 0 } = {}) {
@@ -142,4 +182,38 @@ function normalizePositions(points) {
 function finite(value) {
     const number = Number(value);
     return Number.isFinite(number) ? number : 0;
+}
+
+function isPoorAccuracy(fix) {
+    const accuracy = Number(fix && fix.accuracy);
+    return Number.isFinite(accuracy) && accuracy > TRACK_MAX_ACCURACY_M;
+}
+
+function finiteTimestamp(value) {
+    if (value == null || value === "") return null;
+    const timestamp = Number(value);
+    return Number.isFinite(timestamp) ? timestamp : null;
+}
+
+function finiteLatLng(value) {
+    if (!value || typeof value !== "object") return null;
+    const latitude = Number(value.latitude);
+    const longitude = Number(value.longitude);
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
+    if (latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) return null;
+    return { latitude, longitude };
+}
+
+function trackDecision(accept, reason, distanceKm) {
+    return { accept, reason, distanceKm };
+}
+
+function haversineKm(lat1, lon1, lat2, lon2) {
+    const earthKm = 6371;
+    const dLat = (lat2 - lat1) * Math.PI / 180;
+    const dLon = (lon2 - lon1) * Math.PI / 180;
+    const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+        Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    return earthKm * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }

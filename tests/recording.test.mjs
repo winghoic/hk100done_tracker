@@ -7,7 +7,10 @@ import {
     BACKGROUND_NOTE_AFTER_MS,
     BACKGROUND_RECORDING_NOTE,
     RECORDING_MAX_AGE_MS,
+    TRACK_MAX_ACCURACY_M,
+    TRACK_MIN_MOVE_KM,
     clearActiveRecording,
+    decideTrackPoint,
     elapsedSeconds,
     fixIsStale,
     parseRecordingSnapshot,
@@ -129,12 +132,113 @@ test("the page rearms recording when it becomes visible again", () => {
     assert.match(html, /id="recording-status"/);
     assert.match(html, /#view-map,\s*\n\s*#view-record \{\s*\n\s*touch-action: auto;/);
     assert.match(boot, /recordingSession/);
+    assert.match(boot, /decideTrackPoint/);
     assert.match(boot, /ACTIVE_RECORDING_KEY|recording\.js/);
+    assert.match(html, /--you-are-here:\s*#007aff/);
+    assert.match(html, /function mapLocationIcon\(\) \{\s*return locationDotIcon\('var\(--you-are-here\)'\);/);
+    assert.match(html, /icon: mapLocationIcon\(\)/);
+    assert.match(html, /function hikerIcon\(\) \{\s*return locationDotIcon\('var\(--red\)'\);/);
+    assert.match(html, /decideTrackPoint/);
     assert.match(docs, /hk100_active_recording_v1/);
     assert.match(docs, /iPhone Safari/);
     assert.match(docs, /18 hours/);
     assert.match(BACKGROUND_RECORDING_NOTE, /track already recorded is kept/);
     assert.doesNotMatch(html, /sportiva/i);
+});
+
+test("a recorded fix keeps a real step and drops a jump, a scribble, and a coarse fix", () => {
+    assert.equal(TRACK_MAX_ACCURACY_M, 100);
+    assert.equal(TRACK_MIN_MOVE_KM, 0.003);
+
+    const coarse = decideTrackPoint(
+        { latitude: 22.28, longitude: 114.15, accuracy: 1500, timestamp: 1_000 },
+        null
+    );
+    assert.equal(coarse.accept, false);
+    assert.equal(coarse.reason, "accuracy");
+
+    const first = decideTrackPoint(
+        { latitude: 22.28, longitude: 114.15, accuracy: 12, timestamp: 2_000 },
+        null
+    );
+    assert.equal(first.accept, true);
+    assert.equal(first.reason, "first");
+    assert.equal(decideTrackPoint(
+        { latitude: 22.28, longitude: 114.15, accuracy: 100, timestamp: 2_000 },
+        null
+    ).accept, true);
+    assert.equal(decideTrackPoint(
+        { latitude: 22.28, longitude: 114.15, timestamp: 2_000 },
+        null
+    ).reason, "first");
+    assert.equal(decideTrackPoint({ latitude: 120, longitude: 114.15 }, null).reason, "invalid");
+
+    const anchor = { latitude: 22.28, longitude: 114.15, accuracy: 12, timestamp: 10_000 };
+    const jitter = decideTrackPoint(
+        { latitude: 22.28001, longitude: 114.15, accuracy: 12, timestamp: 11_000 },
+        anchor
+    );
+    assert.equal(jitter.accept, false);
+    assert.equal(jitter.reason, "jitter");
+    assert.ok(jitter.distanceKm < TRACK_MIN_MOVE_KM);
+
+    const step = decideTrackPoint(
+        { latitude: 22.28012, longitude: 114.15, accuracy: 15, timestamp: 18_000 },
+        anchor
+    );
+    assert.equal(step.accept, true);
+    assert.equal(step.reason, "move");
+    assert.ok(step.distanceKm > TRACK_MIN_MOVE_KM);
+
+    const spike = decideTrackPoint(
+        { latitude: 22.282, longitude: 114.15, accuracy: 20, timestamp: 12_000 },
+        anchor
+    );
+    assert.equal(spike.accept, false);
+    assert.equal(spike.reason, "spike");
+
+    const afterLock = decideTrackPoint(
+        { latitude: 22.2872, longitude: 114.15, accuracy: 18, timestamp: 10_000 + 10 * 60 * 1000 },
+        anchor
+    );
+    assert.equal(afterLock.accept, true);
+    assert.equal(afterLock.reason, "move");
+
+    const stale = decideTrackPoint(
+        { latitude: 22.281, longitude: 114.15, accuracy: 8, timestamp: 8_000 },
+        anchor
+    );
+    assert.equal(stale.accept, false);
+    assert.equal(stale.reason, "stale");
+
+    const restored = { latitude: 22.28, longitude: 114.15, timestamp: null };
+    const resumed = decideTrackPoint(
+        { latitude: 22.282, longitude: 114.15, accuracy: 10, timestamp: 12_000 },
+        restored
+    );
+    assert.equal(resumed.accept, true);
+
+    let keptAnchor = null;
+    const kept = [];
+    const fixes = [
+        { latitude: 22.28, longitude: 114.15, accuracy: 800, timestamp: 0 },
+        { latitude: 22.28, longitude: 114.15, accuracy: 12, timestamp: 1_000 },
+        { latitude: 22.28001, longitude: 114.15, accuracy: 12, timestamp: 2_000 },
+        { latitude: 22.28012, longitude: 114.15, accuracy: 12, timestamp: 8_000 },
+        { latitude: 22.282, longitude: 114.15, accuracy: 15, timestamp: 9_000 },
+        { latitude: 22.28022, longitude: 114.15, accuracy: 12, timestamp: 16_000 },
+    ];
+    for (const fix of fixes) {
+        const decision = decideTrackPoint(fix, keptAnchor);
+        if (!decision.accept) continue;
+        kept.push([fix.latitude, fix.longitude]);
+        keptAnchor = fix;
+    }
+    assert.deepEqual(kept, [
+        [22.28, 114.15],
+        [22.28012, 114.15],
+        [22.28022, 114.15],
+    ]);
 });
 
 function memoryStore(initial = {}) {
