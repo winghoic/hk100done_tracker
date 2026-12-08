@@ -266,6 +266,7 @@
             font-size: 14px;
             font-weight: 800;
             line-height: 1.35;
+            padding-bottom: 9px;
             border-top: 1px solid rgba(16, 35, 58, 0.06);
         }
 
@@ -281,6 +282,72 @@
         .score-points {
             font-variant-numeric: tabular-nums;
             text-align: right;
+        }
+
+        .score-checkin {
+            grid-column: 1 / -1;
+            display: grid;
+            gap: 3px;
+            margin-top: 4px;
+            min-width: 0;
+            color: var(--ink-soft);
+        }
+
+        .score-place,
+        .score-coord-line {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 4px 8px;
+            min-width: 0;
+            font-size: 12px;
+            font-weight: 600;
+            line-height: 1.35;
+        }
+
+        .score-kicker {
+            flex: 0 0 auto;
+            font-size: 10px;
+            font-weight: 800;
+            letter-spacing: 0.04em;
+            color: var(--navy);
+        }
+
+        .score-place-text,
+        .score-coord {
+            min-width: 0;
+            user-select: text;
+            -webkit-user-select: text;
+            -webkit-touch-callout: default;
+        }
+
+        .score-coord {
+            font-variant-numeric: tabular-nums;
+            font-weight: 800;
+            white-space: nowrap;
+        }
+
+        .score-copy {
+            appearance: none;
+            margin-left: auto;
+            min-width: 44px;
+            min-height: 28px;
+            padding: 2px 10px;
+            border-radius: 999px;
+            border: 1px solid rgba(16, 35, 58, 0.28);
+            background: #fff;
+            color: var(--navy);
+            font: inherit;
+            font-size: 11px;
+            font-weight: 800;
+            line-height: 1.2;
+            cursor: pointer;
+        }
+
+        .score-copy.is-copied {
+            background: var(--navy);
+            color: var(--gold-bright);
+            border-color: var(--navy);
         }
 
         .score-note {
@@ -3133,15 +3200,89 @@
 
             const list = document.getElementById('edition4-list');
             if (!list || !progress.summary) return;
+            const api = window.hk100Edition4;
             list.innerHTML = progress.summary.rows.map(row => {
                 const tone = row.hiked ? 'is-hiked' : 'is-open';
+                const place = row.checkIn ? String(row.checkIn) : '';
+                const coord = api && typeof api.formatCoordinates === 'function'
+                    ? api.formatCoordinates(row.lat, row.lng)
+                    : '';
+                const placeHtml = place ? `<div class="score-place"><span class="score-kicker">打卡建議位置</span><span class="score-place-text">${escapeHtml(place)}</span></div>` : '';
+                const coordHtml = coord ? `<div class="score-coord-line"><span class="score-kicker">座標</span><span class="score-coord">${escapeHtml(coord)}</span><button type="button" class="score-copy" data-score-copy="${escapeHtml(coord)}" aria-label="複製${escapeHtml(row.name)}座標">複製</button></div>` : '';
+                const checkInHtml = placeHtml || coordHtml ? `<div class="score-checkin">${placeHtml}${coordHtml}</div>` : '';
                 return `<div class="score-row ${tone}" data-rank="${row.rank}" data-hiked="${row.hiked ? 'yes' : 'no'}">
                     <span class="score-rank">${row.rank}</span>
                     <span class="score-name">${escapeHtml(row.name)}</span>
                     <span class="score-elev">${row.elev}</span>
-                    <span class="score-points">${escapeHtml(window.hk100Edition4.formatScoreTenths(row.scoreTenths))}</span>
+                    <span class="score-points">${escapeHtml(api.formatScoreTenths(row.scoreTenths))}</span>
+                    ${checkInHtml}
                 </div>`;
             }).join('');
+        }
+
+        function copyScoreCoordinate(text) {
+            const legacy = () => new Promise((resolve, reject) => {
+                const area = document.createElement('textarea');
+                area.value = text;
+                area.setAttribute('readonly', '');
+                area.style.position = 'fixed';
+                area.style.top = '0';
+                area.style.left = '0';
+                area.style.opacity = '0';
+                area.style.userSelect = 'text';
+                area.style.webkitUserSelect = 'text';
+                document.body.appendChild(area);
+                area.focus();
+                area.select();
+                area.setSelectionRange(0, area.value.length);
+                let ok = false;
+                try {
+                    ok = document.execCommand('copy');
+                } catch (error) {
+                    area.remove();
+                    reject(error);
+                    return;
+                }
+                area.remove();
+                if (ok) resolve();
+                else reject(new Error('copy failed'));
+            });
+            if (navigator.clipboard && window.isSecureContext && typeof navigator.clipboard.writeText === 'function') {
+                return navigator.clipboard.writeText(text).catch(() => legacy());
+            }
+            return legacy();
+        }
+
+        function markScoreCopied(button) {
+            const label = button.getAttribute('data-copy-label') || button.getAttribute('aria-label') || '複製座標';
+            button.setAttribute('data-copy-label', label);
+            button.textContent = '已複製';
+            button.classList.add('is-copied');
+            button.setAttribute('aria-label', label.replace(/^複製/, '已複製'));
+            window.setTimeout(() => {
+                if (!button.isConnected) return;
+                button.textContent = '複製';
+                button.classList.remove('is-copied');
+                button.setAttribute('aria-label', label);
+            }, 1400);
+        }
+
+        const edition4List = document.getElementById('edition4-list');
+        if (edition4List) {
+            edition4List.addEventListener('click', (event) => {
+                const button = event.target.closest('button[data-score-copy]');
+                if (!button || !edition4List.contains(button)) return;
+                const text = button.getAttribute('data-score-copy') || '';
+                if (!text) return;
+                copyScoreCoordinate(text).then(() => {
+                    markScoreCopied(button);
+                }).catch(() => {
+                    button.textContent = '未能複製';
+                    window.setTimeout(() => {
+                        if (button.isConnected && button.textContent === '未能複製') button.textContent = '複製';
+                    }, 1400);
+                });
+            });
         }
 
         function updateProgressRing() {

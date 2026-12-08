@@ -5,6 +5,7 @@ import test from "node:test";
 
 import {
     EDITION4_PEAKS,
+    formatCoordinates,
     formatScoreTenths,
     formatTotals,
     hikedRanksFromState,
@@ -45,7 +46,6 @@ test("the score table has 100 poster rows and keeps repo spellings", () => {
     for (const garbled of GARBLED) {
         assert.equal(scoreSource.includes(garbled), false, garbled);
     }
-    assert.doesNotMatch(scoreSource, /lat:|lng:/);
     assert.doesNotMatch(html, /sportiva/i);
 });
 
@@ -145,6 +145,11 @@ test("the Scores tab is separate and the existing totals show the same score", (
     assert.match(html, /id="hk100BadgeScore"/);
     assert.match(html, /src="\.\/js\/edition4-scores\.js"/);
     assert.match(html, /function renderEdition4/);
+    assert.match(html, /打卡建議位置/);
+    assert.match(html, /score-coord/);
+    assert.match(html, /data-score-copy/);
+    assert.match(html, /formatCoordinates/);
+    assert.match(html, /function copyScoreCoordinate/);
     assert.match(html, /Not an official Life Fever product\./);
     assert.equal(html.split("Not an official Life Fever product.").length - 1, 2);
     assert.doesNotMatch(html, /sportiva/i);
@@ -156,4 +161,155 @@ test("the Scores tab is separate and the existing totals show the same score", (
     assert.match(progress, /renderEdition4\(progress\)/);
     const profile = html.slice(html.indexOf("function updateProfileStats"), html.indexOf("function refreshVisibleMap"));
     assert.match(profile, /updateProgressRing\(\)/);
+});
+
+// Printed check-in table 「香港百登 100登山峰座標位置及打卡建議位置」.
+// Kept here so a score-table edit cannot drift from that sheet.
+// The sheet repeats 大帽山's coordinates on 禾秧山; that pair stays as printed.
+const PRINTED_CHECKINS = [
+    [1, "閘口位置", "22.4101175", "114.124595"],
+    [2, "三角網測站（標高柱）/標示牌", "22.2472473", "113.9195246"],
+    [3, "三角網測站（標高柱）/標示牌", "22.2572881", "113.9528467"],
+    [4, "頂位上開揚位置", "22.4176826", "114.1367359"],
+    [5, "山火暸望台", "22.4035141", "114.1209619"],
+    [6, "石林之下（石林背景）", "22.4101175", "114.124595"],
+    [7, "三角網測站（標高柱）", "22.2659494", "113.9707714"],
+    [8, "三角網測站（標高柱）", "22.2634881", "113.9109899"],
+    [9, "頂位上開揚位置", "22.2586987", "113.9639646"],
+    [10, "頂位上開揚位置", "22.2743046", "113.969077"],
+    [11, "三角網測站（標高柱）", "22.4090596", "114.252388"],
+    [12, "頂位上開揚位置/塗鴉標示", "22.4145461", "114.2485271"],
+    [13, "三角網測站（標高柱）", "22.4116198", "114.1659612"],
+    [14, "三角網測站（標高柱）", "22.4892673", "114.2078397"],
+    [15, "頂位上開揚位置", "22.3744131", "114.2343055"],
+    [16, "三角網測站（標高柱）", "22.3729382", "114.232052"],
+    [17, "三角網測站（標高柱）", "22.34064", "114.2233353"],
+    [18, "頂位上開揚位置", "22.403156", "114.2545731"],
+    [19, "標示牌", "22.4866999", "114.2237665"],
+    [20, "塗鴉標示", "22.4138289", "114.2446556"],
+    [21, "頂位上開揚位置", "22.3470156", "114.2222062"],
+    [22, "頂位上開揚位置/石堆", "22.4648979", "114.085568"],
+    [23, "發射站閘口/ 三角網測站（標高柱）", "22.388371", "113.953387"],
+    [24, "三角網測站（標高柱）", "22.3980998", "114.0894478"],
+    [25, "發射站閘口", "22.3578633", "114.2178036"],
+    [26, "標示牌", "22.451109", "114.1181919"],
+    [27, "山火暸望台", "22.4023312", "114.0891246"],
+    [28, "發射站閘口", "22.2760385", "114.1454573"],
+    [29, "頂位上開揚位置", "22.4899131", "114.2151766"],
+    [30, "觀景台", "22.3528115", "114.2214951"],
+    [31, "頂位上開揚位置", "22.3819637", "114.2353807"],
+    [32, "頂位上開揚位置", "22.2379014", "113.9181498"],
+    [33, "三角網測站（標高柱）", "22.3967998", "114.2528356"],
+    [34, "衛徑標示牌/舊標高柱台", "22.3586205", "114.2242924"],
+    [35, "三角網測站（標高柱）/標示牌", "22.3868599", "114.1605878"],
+    [36, "三角網測站（標高柱）/標示牌", "22.265973", "114.2198787"],
+    [37, "破舊 標高柱", "22.2818601", "113.9568038"],
+    [38, "頂位開揚位置", "22.4933607", "114.1940985"],
+    [39, "直升機坪", "22.3887059", "113.9949413"],
+    [40, "標示牌", "22.3528831", "114.1868763"],
+    [41, "標示牌 / 標高柱", "22.2721699", "114.1362938"],
+    [42, "三角網測站（標高柱）", "22.5413847", "114.190061"],
+    [43, "標示牌", "22.2213842", "113.867559"],
+    [44, "訊號站閘口", "22.3561228", "114.2066959"],
+    [45, "頂位上開揚位置", "22.5430749", "114.1943635"],
+    [46, "三角網測站（標高柱）", "22.5062641", "114.1939776"],
+    [47, "頂位上開揚位置/石堆", "22.2858107", "113.9605721"],
+    [48, "三角網測站（標高柱）", "22.4360298", "114.306436"],
+    [49, "標示牌", "22.4667064", "114.128009"],
+    [50, "三角網測站（標高柱）", "22.3814597", "114.0874058"],
+    [51, "三角網測站（標高柱）", "22.4306364", "114.3761858"],
+    [52, "三角網測站（標高柱）", "22.2224143", "113.8572364"],
+    [53, "標示牌 / 標高柱", "22.2996741", "114.0001472"],
+    [54, "標示牌 / 標高柱", "22.2319801", "113.8812912"],
+    [55, "發射站 / 標高柱", "22.3497453", "114.1702612"],
+    [56, "三角網測站（標高柱）", "22.2601063", "113.8803378"],
+    [57, "發射站 / 標高柱", "22.4758919", "114.1705183"],
+    [58, "三角網測站（標高柱）", "22.2623198", "114.1751637"],
+    [59, "標示牌 / 標高柱", "22.2676648", "114.2111196"],
+    [60, "三角網測站（標高柱）", "22.2412871", "113.8897345"],
+    [61, "三角網測站（標高柱）", "22.2489675", "114.1999971"],
+    [62, "三角網測站（標高柱）", "22.2663559", "114.1983331"],
+    [63, "三角網測站（標高柱）", "22.3389776", "114.2519864"],
+    [64, "頂位上開揚位置", "22.2146998", "113.8546999"],
+    [65, "發射站", "22.2595616", "114.1857321"],
+    [66, "三角網測站（標高柱）", "22.2338012", "113.9130818"],
+    [67, "矮標高柱", "22.2705153", "114.2075839"],
+    [68, "三角網測站（標高柱）", "22.5113211", "114.2589739"],
+    [69, "三角網測站（標高柱）", "22.3983433", "114.24105"],
+    [70, "三角網測站（標高柱）", "22.4038435", "114.3410911"],
+    [71, "三角網測站（標高柱）", "22.4269718", "114.1882235"],
+    [72, "三角網測站（標高柱）", "22.3912921", "114.2242376"],
+    [73, "三角網測站（標高柱）", "22.4091219", "114.1917554"],
+    [74, "標示牌 / 標高柱", "22.4159897", "114.2902503"],
+    [75, "三角網測站（標高柱）", "22.3251028", "114.2389943"],
+    [76, "三角網測站（標高柱）", "22.415338", "113.9574507"],
+    [77, "頂位上開揚位置", "22.4245605", "114.306004"],
+    [78, "三角網測站（標高柱）", "22.2306842", "114.2054582"],
+    [79, "三角網測站（標高柱）", "22.4135481", "114.3044383"],
+    [80, "三角網測站（標高柱）", "22.4327599", "113.9737551"],
+    [81, "三角網測站（標高柱）", "22.2370924", "113.8608422"],
+    [82, "三角網測站（標高柱）", "22.3662077", "114.203074"],
+    [83, "三角網測站（標高柱）", "22.4155794", "114.3648686"],
+    [84, "三角網測站（標高柱）", "22.3649471", "114.1470197"],
+    [85, "三角網測站（標高柱）", "22.4908981", "114.1600865"],
+    [86, "三角網測站（標高柱）", "22.295638", "114.2859272"],
+    [87, "三角網測站（標高柱）", "22.3715911", "114.0344436"],
+    [88, "三角網測站（標高柱）", "22.3733783", "114.1460976"],
+    [89, "三角網測站（標高柱）", "22.3368605", "114.1009166"],
+    [90, "頂峰開揚位置", "22.2525824", "113.8746429"],
+    [91, "三角網測站（標高柱）", "22.3989192", "114.3116029"],
+    [92, "大石/旗杆", "22.3795301", "114.0979905"],
+    [93, "三角網測站（標高柱）", "22.3872391", "114.3776869"],
+    [94, "三角網測站（標高柱）", "22.3993376", "113.9281385"],
+    [95, "三角網測站（標高柱）", "22.3468401", "114.1580176"],
+    [96, "三角網測站（標高柱）", "22.3091736", "114.2441792"],
+    [97, "標示牌 / 標高柱", "22.2276147", "113.9900523"],
+    [98, "三角網測站（標高柱）", "22.4967348", "114.2475969"],
+    [99, "三角網測站（標高柱）", "22.4139865", "114.0543351"],
+    [100, "三角網測站（標高柱）", "22.2357534", "114.2437798"],
+];
+
+test("each score row keeps its printed check-in place and coordinates", () => {
+    assert.equal(PRINTED_CHECKINS.length, 100);
+    const byRank = new Map(EDITION4_PEAKS.map((peak) => [peak.rank, peak]));
+    for (const [rank, checkIn, lat, lng] of PRINTED_CHECKINS) {
+        const peak = byRank.get(rank);
+        assert.ok(peak, String(rank));
+        assert.equal(peak.checkIn, checkIn, peak.name);
+        assert.equal(peak.lat, lat, peak.name);
+        assert.equal(peak.lng, lng, peak.name);
+        assert.equal(formatCoordinates(peak.lat, peak.lng), `${lat}, ${lng}`);
+        assert.equal(Number(peak.lat) > 22 && Number(peak.lat) < 23, true, peak.name);
+        assert.equal(Number(peak.lng) > 113 && Number(peak.lng) < 115, true, peak.name);
+        assert.deepEqual(matchRanksInText(peak.checkIn), [], peak.checkIn);
+    }
+    assert.equal(formatCoordinates("", "114.1"), "");
+    assert.equal(formatCoordinates(" 22.4101175 ", " 114.124595 "), "22.4101175, 114.124595");
+
+    const taiMo = byRank.get(1);
+    const woYeung = byRank.get(6);
+    assert.equal(formatCoordinates(taiMo.lat, taiMo.lng), formatCoordinates(woYeung.lat, woYeung.lng));
+    assert.notEqual(byRank.get(7).lat, byRank.get(24).lat);
+    assert.notEqual(byRank.get(21).lng, byRank.get(56).lng);
+    assert.equal(byRank.get(7).name, "蓮花山（嶼）");
+    assert.equal(byRank.get(24).name, "蓮花山（荃灣）");
+    assert.equal(byRank.get(21).name, "象山（九龍）");
+    assert.equal(byRank.get(56).name, "象山（大嶼山）");
+    assert.equal(byRank.get(29).name, "犂壁山");
+    assert.equal(byRank.get(37).name, "萡刀屻");
+    assert.equal(byRank.get(39).name, "九逕山");
+    assert.equal(byRank.get(54).name, "羗山");
+    assert.equal(byRank.get(66).name, "中狗牙嶺");
+    assert.equal(byRank.get(95).name, "鷹巢山標高柱");
+
+    const week = summarizeEdition4({ completedChallenges: { 24: true }, hikes: [] });
+    assert.deepEqual(week.hikedRanks, [1, 4, 5, 6]);
+    assert.equal(formatTotals(week), "4 座 / 3846 分");
+    const shown = week.rows.find((row) => row.rank === 1);
+    assert.equal(shown.hiked, true);
+    assert.equal(shown.checkIn, "閘口位置");
+    assert.equal(shown.lat, "22.4101175");
+    assert.equal(shown.lng, "114.124595");
+    assert.equal(week.rows.find((row) => row.rank === 2).hiked, false);
+    assert.equal(week.rows.find((row) => row.rank === 2).checkIn, "三角網測站（標高柱）/標示牌");
 });
