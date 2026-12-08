@@ -5,6 +5,8 @@
 // and stay separate from the map pins in all100Peaks.
 // Suffixes keep the two 蓮花山 peaks and the two 象山 peaks apart.
 
+import { hikeWeekIds } from "./sync-model.js";
+
 const AMBIGUOUS_BASES = ["蓮花山", "象山"];
 
 export const EDITION4_PEAKS = [
@@ -187,8 +189,7 @@ export function hikedRanksFromState(state) {
 
     const hikes = Array.isArray(source.hikes) ? source.hikes : [];
     for (const hike of hikes) {
-        const weekId = Number(hike?.weekId);
-        if (Number.isInteger(weekId) && weekId > 0) {
+        for (const weekId of hikeWeekIds(hike)) {
             for (const peak of EDITION4_PEAKS) {
                 if (peak.weekId === weekId) found.add(peak.rank);
             }

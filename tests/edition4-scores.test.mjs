@@ -134,6 +134,22 @@ test("week completion and hike names score the matching peak only", () => {
         hikes: [{ name: "Tung Chung", weekId: "23" }],
     });
     assert.deepEqual(week23, [37, 47]);
+
+    const weekRanks = (ids) => EDITION4_PEAKS
+        .filter((peak) => ids.includes(peak.weekId))
+        .map((peak) => peak.rank)
+        .sort((left, right) => left - right);
+    const several = hikedRanksFromState({
+        completedChallenges: {},
+        hikes: [{ name: "Long outing", weekIds: [5, 6] }],
+    });
+    assert.deepEqual(several, weekRanks([5, 6]));
+    const withLegacyField = summarizeEdition4({
+        completedChallenges: {},
+        hikes: [{ name: "Long outing", weekId: 5, weekIds: [5, 6] }],
+    });
+    assert.deepEqual(withLegacyField.hikedRanks, weekRanks([5, 6]));
+    assert.equal(withLegacyField.hikedCount, weekRanks([5, 6]).length);
 });
 
 test("the Scores tab is separate and the existing totals show the same score", () => {
@@ -150,6 +166,10 @@ test("the Scores tab is separate and the existing totals show the same score", (
     assert.match(html, /data-score-copy/);
     assert.match(html, /formatCoordinates/);
     assert.match(html, /function copyScoreCoordinate/);
+    assert.match(html, /<span>高度\(米\)<\/span>/);
+    assert.match(html, /id="edit-week-list"/);
+    assert.match(html, /edit-week-check/);
+    assert.doesNotMatch(html, /id="edit-week-select"/);
     assert.match(html, /Not an official Life Fever product\./);
     assert.equal(html.split("Not an official Life Fever product.").length - 1, 2);
     assert.doesNotMatch(html, /sportiva/i);
