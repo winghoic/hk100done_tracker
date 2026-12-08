@@ -31,6 +31,7 @@ test("a downloaded GPX imports as a hike with the same track, name, and duration
     assert.equal(imported.hike.createdAt, HIKE.createdAt);
     assert.equal(imported.hike.weekId, null);
     assert.equal(imported.hike.weather, "--");
+    assert.equal(imported.startedAt, HIKE.createdAt - 120 * 1000);
     assert.equal(imported.hike.photo, null);
     assert.deepEqual(imported.hike.points, [[22.281234, 114.158765], [22.282, 114.16]]);
     assert.equal(imported.hike.distance, trackDistanceKm(imported.hike.points).toFixed(2));
@@ -59,6 +60,7 @@ test("GPX import reads namespaced tracks, routes, and filenames", () => {
     assert.equal(watch.hike.name, "大帽山");
     assert.equal(watch.hike.comment, "Morning & clear");
     assert.equal(watch.hike.duration, 3600);
+    assert.equal(watch.startedAt, Date.parse("2024-03-01T00:10:00Z"));
     assert.equal(watch.hike.date, formatDisplayDate(watch.hike.createdAt));
     assert.match(watch.hike.date, /^\d{2}\/\d{2}\/\d{4}$/);
     assert.equal(watch.hike.points.length, 2);
@@ -72,6 +74,7 @@ test("GPX import reads namespaced tracks, routes, and filenames", () => {
     assert.deepEqual(route.hike.points, [[22.1, 114.1], [22.2, 114.2]]);
     assert.equal(route.hike.duration, 0);
     assert.equal(route.hike.createdAt, 10);
+    assert.equal(route.startedAt, null);
 
     const namedFile = hikeFromGpx(`<gpx><trk><trkseg>
         <trkpt lat="22.3" lon="114.3"/>
@@ -128,6 +131,9 @@ test("History offers GPX import beside the existing download", () => {
     assert.match(html, /accept="\.gpx,/);
     assert.match(html, /importGpxFile/);
     assert.match(html, /prepareHikeFromGpx/);
+    assert.match(html, /lookupHikeWeather/);
+    assert.match(html, /lookupCurrentWeather/);
+    assert.match(html, /startedAt: result\.startedAt/);
     assert.match(html, /data-hike-action="gpx"/);
     assert.match(html, /#view-map,\s*\n\s*#view-record \{\s*\n\s*touch-action: auto;/);
     assert.doesNotMatch(html, /sportiva/i);
@@ -135,7 +141,11 @@ test("History offers GPX import beside the existing download", () => {
 
     assert.match(boot, /prepareHikeFromGpx/);
     assert.match(boot, /hikeFromGpx/);
+    assert.match(boot, /lookupHikeWeather/);
+    assert.match(boot, /lookupCurrentWeather/);
     assert.match(docs, /## GPX import/);
     assert.match(docs, /40,000 points/);
+    assert.match(docs, /first track point/);
+    assert.match(docs, /public archive/);
     assert.doesNotMatch(docs, /strava/i);
 });

@@ -206,6 +206,7 @@ export function hikeFromGpx(xml, options = {}) {
         hike,
         truncated,
         pointCount: stored.length,
+        startedAt: earliest !== Infinity ? earliest : null,
         message: truncated
             ? "GPX file imported. The saved track was shortened so it fits on this device."
             : "GPX file imported.",

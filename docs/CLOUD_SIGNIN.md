@@ -82,6 +82,8 @@ History has **Import GPX**. Choose a `.gpx` file from a watch or another app. Th
 
 The imported hike starts as a free hike (`weekId` empty). **Edit** links a peak week with the same control a recorded hike uses, which updates the schedule ticks and the score table. A peak name in the hike name or comment also counts on the score table, as it does for any other hike.
 
+A live recording stores one weather reading from the first GPS fix: Open-Meteo current conditions, written as temperature and a short condition (`18.4°C, Partly Cloudy`). Import used to store `--`, which the history card hides. Import now fills that same field. When the GPX has times, the reading is the hour at the first track point. That hour comes from the Open-Meteo forecast API while the day is still in its window, and from Open-Meteo's free public archive for older days. Both are the same no-key service the record screen already uses. A file with no times gets the current weather at the first point, taken when you import. If the request fails, the hike is still saved and the weather line stays blank. Hikes already in History are not rewritten.
+
 Download GPX still works for an imported hike. Files longer than 40,000 points keep an even sample of the track, including the first and last points, so the browser can store it. A track that is too large for Firestore stays on this device (`pointsOmitted`), the same rule as a recorded hike.
 
 ## Recording while the page is in the background
