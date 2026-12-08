@@ -4,6 +4,7 @@ import { createHikeId, hikePhotoAddBlock, hikePhotoList, MAX_HIKE_PHOTOS, visibl
 import * as photoZoom from "./photo-zoom.js";
 import { formatDisplayDate, formatHikeTitleDate, DISPLAY_DATE_FORMAT } from "./dates.js";
 import { hikeFromGpx, prepareGpxDownload, trackAvailability } from "./gpx.js";
+import { lookupCurrentWeather, lookupHikeWeather } from "./weather.js";
 import {
     ACTIVE_RECORDING_KEY,
     BACKGROUND_RECORDING_NOTE,
@@ -58,6 +59,8 @@ window.prepareHikeFromGpx = function prepareHikeFromGpx(text, filename) {
     const id = typeof window.createHikeId === "function" ? window.createHikeId() : `hike_${Date.now()}`;
     return hikeFromGpx(text, { id, filename });
 };
+window.lookupCurrentWeather = lookupCurrentWeather;
+window.lookupHikeWeather = lookupHikeWeather;
 window.recordingSession = {
     storageKey: ACTIVE_RECORDING_KEY,
     elapsedSeconds,

@@ -1515,7 +1515,7 @@
                 <span>Import GPX</span>
             </label>
             <input id="gpx-file-input" class="gpx-file-input" type="file" accept=".gpx,.xml,application/gpx+xml,application/xml,text/xml,text/plain">
-            <p class="import-note">A GPX track is saved on this device like a recorded hike. Edit it to link a peak week.</p>
+            <p class="import-note">A GPX track is saved on this device like a recorded hike, with the weather at the start of the track. Edit it to link a peak week.</p>
         </div>
         <div id="history-list" class="p-4 space-y-4 pb-24 pointer-auto">
             <!-- History items injected by JS -->
@@ -2374,27 +2374,14 @@
 
         async function fetchWeather(lat, lng) {
             try {
-                const res = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current_weather=true`);
-                const data = await res.json();
-                
-                if (data && data.current_weather) {
-                    const temp = data.current_weather.temperature;
-                    const code = data.current_weather.weathercode;
-                    
-                    let desc = "Clear";
-                    let icon = "fa-sun";
-                    if (code >= 1 && code <= 3) { desc = "Partly Cloudy"; icon = "fa-cloud-sun"; }
-                    else if (code >= 45 && code <= 48) { desc = "Foggy"; icon = "fa-smog"; }
-                    else if (code >= 51 && code <= 67) { desc = "Rain"; icon = "fa-cloud-rain"; }
-                    else if (code >= 71 && code <= 77) { desc = "Snow"; icon = "fa-snowflake"; }
-                    else if (code >= 95) { desc = "Thunderstorm"; icon = "fa-cloud-bolt"; }
-                    
-                    currentWeatherString = `${temp}°C, ${desc}`;
-                    
-                    const display = document.getElementById('weather-display');
-                    if (display) {
-                        display.innerHTML = `<i class="fa-solid ${icon}"></i> <span>${currentWeatherString}</span>`;
-                    }
+                const lookup = window.lookupCurrentWeather;
+                if (typeof lookup !== 'function') return;
+                const reading = await lookup(lat, lng);
+                if (!reading || !reading.text) return;
+                currentWeatherString = reading.text;
+                const display = document.getElementById('weather-display');
+                if (display) {
+                    display.innerHTML = `<i class="fa-solid ${reading.icon}"></i> <span>${currentWeatherString}</span>`;
                 }
             } catch (err) {
                 currentWeatherString = "Weather unavailable";
@@ -3325,6 +3312,17 @@
                     if (hikeCard && hikeCard.scrollIntoView) hikeCard.scrollIntoView({ block: 'nearest' });
                 } catch (err) {}
                 await persistTracker();
+                if (typeof window.lookupHikeWeather === 'function') {
+                    try {
+                        const reading = await window.lookupHikeWeather(result.hike, { startedAt: result.startedAt });
+                        const saved = hikeHistory.find((hike) => String(hike.id) === String(result.hike.id));
+                        if (reading && reading.text && saved) {
+                            saved.weather = reading.text;
+                            refreshTrackerViews();
+                            await persistTracker();
+                        }
+                    } catch (err) {}
+                }
                 const tail = result.truncated ? ' The saved track was shortened so it fits on this device.' : '';
                 showIOSAlert('GPX imported', `This hike is in History. Edit it to link a peak week and your scores, the same way as a recorded hike.${tail}`, [
                     { text: 'Edit', style: 'default', action: () => window.openEditModal && window.openEditModal(result.hike.id) },
