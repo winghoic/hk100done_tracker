@@ -22,6 +22,35 @@ export function hikePhotoAddBlock(count) {
     return "";
 }
 
+const MIN_SCHEDULE_WEEK = 1;
+const MAX_SCHEDULE_WEEK = 31;
+
+function canonicalWeekId(value) {
+    if (typeof value === "boolean" || value == null || value === "") return null;
+    if (typeof value === "object") return null;
+    const id = Number(value);
+    if (!Number.isInteger(id) || id < MIN_SCHEDULE_WEEK || id > MAX_SCHEDULE_WEEK) return null;
+    return id;
+}
+
+// Reads every schedule week on a hike. weekIds is the list; a lone weekId
+// still counts so hikes saved before multi-week links keep their week.
+export function hikeWeekIds(hike) {
+    if (!hike || typeof hike !== "object") return [];
+    const ids = [];
+    const push = (value) => {
+        const id = canonicalWeekId(value);
+        if (id == null || ids.includes(id)) return;
+        ids.push(id);
+    };
+    if (Array.isArray(hike.weekIds)) {
+        for (const value of hike.weekIds) push(value);
+    }
+    push(hike.weekId);
+    ids.sort((left, right) => left - right);
+    return ids;
+}
+
 const REQUIRED_CONFIG_KEYS = ["apiKey", "authDomain", "projectId", "appId"];
 
 export function emptyState() {
@@ -507,7 +536,7 @@ function normalizeHike(hike) {
     if (!hike || typeof hike !== "object") return null;
     const id = safeId(hike.id);
     if (!id) return null;
-    const weekRaw = hike.weekId == null || hike.weekId === "" ? null : Number(hike.weekId);
+    const weeks = hikeWeekIds(hike);
     const points = normalizePoints(hike.points);
     return {
         id,
@@ -519,7 +548,8 @@ function normalizeHike(hike) {
         weather: hike.weather != null ? String(hike.weather) : "--",
         comment: hike.comment != null ? String(hike.comment) : "",
         ...hikePhotoFields(hikePhotoList(hike)),
-        weekId: Number.isFinite(weekRaw) ? weekRaw : null,
+        weekId: weeks[0] ?? null,
+        weekIds: weeks,
         createdAt: finiteNumber(hike.createdAt) || idTimestamp(id),
         updatedAt: finiteNumber(hike.updatedAt),
         photoOmitted: hike.photoOmitted === true,
@@ -604,6 +634,7 @@ function visibleHike(hike) {
         photo: photos[0] || null,
         photos: photos.slice(1),
         weekId: hike.weekId,
+        weekIds: Array.isArray(hike.weekIds) ? hike.weekIds : [],
     });
 }
 

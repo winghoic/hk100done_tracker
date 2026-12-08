@@ -10,6 +10,7 @@ import {
     createHikeId,
     encodeFirestoreValue,
     explainAuthError,
+    hikeWeekIds,
     isFirebaseConfigReady,
     mergeByRecency,
     normalizeState,
@@ -76,6 +77,50 @@ test("hikes sort by time and cloud documents cannot contain nested arrays", () =
     assert.deepEqual(plan.progressPath, ["users", "ada", "tracker", "progress"]);
     assert.deepEqual(plan.deleteHikePaths, [["users", "ada", "hikes", "hike_old"]]);
     assert.equal(createHikeId(123, 0.5).startsWith("hike_123_"), true);
+});
+
+test("a hike keeps a single schedule week and can store several", () => {
+    const legacy = normalizeState({
+        hikes: [{ id: "hike_old", name: "One week", weekId: 4, createdAt: 1 }],
+    });
+    assert.equal(legacy.hikes[0].weekId, 4);
+    assert.deepEqual(legacy.hikes[0].weekIds, [4]);
+    assert.deepEqual(hikeWeekIds({ weekId: "23" }), [23]);
+
+    const several = normalizeState({
+        hikes: [{ id: "hike_long", name: "Two weeks", weekIds: ["6", 5, 5], createdAt: 2 }],
+    });
+    assert.equal(several.hikes[0].weekId, 5);
+    assert.deepEqual(several.hikes[0].weekIds, [5, 6]);
+    assert.deepEqual(encodeFirestoreValue(several.hikes[0]).weekIds, [5, 6]);
+
+    const messy = normalizeState({
+        hikes: [{ id: "hike_messy", name: "Messy", weekId: "5", weekIds: [0, 32, 5.5, true, "6"], createdAt: 4 }],
+    });
+    assert.deepEqual(messy.hikes[0].weekIds, [5, 6]);
+    assert.equal(messy.hikes[0].weekId, 5);
+
+    const cleared = normalizeState({
+        hikes: [{ id: "hike_free", name: "Free", weekId: null, weekIds: [], createdAt: 3 }],
+    });
+    assert.equal(cleared.hikes[0].weekId, null);
+    assert.deepEqual(cleared.hikes[0].weekIds, []);
+
+    const before = stampState({}, {
+        hikes: [{ id: "hike_1", name: "Ridge", weekId: 5, weekIds: [5], createdAt: 1 }],
+    }, 100);
+    const after = stampState(before, {
+        hikes: [{ id: "hike_1", name: "Ridge", weekId: 5, weekIds: [5, 6], createdAt: 1 }],
+    }, 200);
+    assert.deepEqual(after.hikes[0].weekIds, [5, 6]);
+    assert.equal(after.hikes[0].weekId, 5);
+    assert.equal(after.hikes[0].updatedAt, 200);
+
+    const same = stampState(after, {
+        hikes: [{ id: "hike_1", name: "Ridge", weekId: 5, weekIds: [5, 6], createdAt: 1 }],
+    }, 300);
+    assert.deepEqual(same.hikes[0].weekIds, [5, 6]);
+    assert.equal(same.hikes[0].updatedAt, 200);
 });
 
 test("merge keeps both sides, prefers the newer hike, and an edit made before cloud data loads does not wipe it", () => {

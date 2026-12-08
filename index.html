@@ -239,7 +239,7 @@
         .score-columns,
         .score-row {
             display: grid;
-            grid-template-columns: 2.1rem minmax(0, 1fr) 3.1rem 3.4rem;
+            grid-template-columns: 2.1rem minmax(0, 1fr) 5.2rem 3.4rem;
             column-gap: 6px;
             align-items: baseline;
             box-sizing: border-box;
@@ -260,6 +260,16 @@
             font-size: 11px;
             font-weight: 800;
             letter-spacing: 0.06em;
+        }
+
+        .score-columns span:nth-child(3),
+        .score-columns span:nth-child(4) {
+            text-align: right;
+        }
+
+        .score-columns span:nth-child(3) {
+            letter-spacing: 0;
+            white-space: nowrap;
         }
 
         .score-row {
@@ -1092,6 +1102,81 @@
             background: var(--cream);
         }
 
+        .edit-week-summary {
+            margin: -2px 0 8px;
+            font-size: 12px;
+            line-height: 1.4;
+            color: #d7e0ea;
+        }
+
+        .edit-week-list {
+            max-height: 220px;
+            overflow-y: auto;
+            border-radius: 12px;
+            background: var(--cream);
+            color: var(--navy);
+            border: 1.5px solid rgba(16, 35, 58, 0.18);
+            -webkit-overflow-scrolling: touch;
+        }
+
+        .edit-week-option {
+            display: flex;
+            align-items: flex-start;
+            gap: 10px;
+            min-height: 44px;
+            padding: 10px 12px;
+            border-top: 1px solid rgba(16, 35, 58, 0.08);
+            font-size: 13px;
+            font-weight: 700;
+            line-height: 1.35;
+            cursor: pointer;
+        }
+
+        .edit-week-option:first-child {
+            border-top: 0;
+        }
+
+        .edit-week-option.is-none {
+            position: sticky;
+            top: 0;
+            z-index: 1;
+            background: var(--cream);
+            border-bottom: 1px solid rgba(16, 35, 58, 0.12);
+        }
+
+        .edit-week-option:has(input:checked) {
+            background: rgba(200, 16, 24, 0.1);
+        }
+
+        .edit-week-option.is-none:has(input:checked) {
+            background: var(--cream);
+        }
+
+        .edit-week-option input {
+            width: 1.15rem;
+            height: 1.15rem;
+            margin-top: 0.15rem;
+            flex: 0 0 auto;
+            accent-color: var(--red);
+        }
+
+        .edit-week-option span {
+            min-width: 0;
+            flex: 1 1 auto;
+        }
+
+        .edit-week-option small {
+            display: block;
+            margin-top: 2px;
+            font-weight: 600;
+            color: #5c6b7a;
+        }
+
+        .edit-week-option.is-disabled {
+            opacity: 0.45;
+            cursor: default;
+        }
+
         .btn-photo {
             min-height: 48px;
             background: var(--cream) !important;
@@ -1556,7 +1641,7 @@
             <div class="score-columns">
                 <span>#</span>
                 <span>山峰</span>
-                <span>m</span>
+                <span>高度(米)</span>
                 <span>分</span>
             </div>
             <div id="edition4-list"></div>
@@ -1582,7 +1667,7 @@
                 <span>Import GPX</span>
             </label>
             <input id="gpx-file-input" class="gpx-file-input" type="file" accept=".gpx,.xml,application/gpx+xml,application/xml,text/xml,text/plain">
-            <p class="import-note">A GPX track is saved on this device like a recorded hike, with the weather at the start of the track. Edit it to link a peak week.</p>
+            <p class="import-note">A GPX track is saved on this device like a recorded hike, with the weather at the start of the track. Edit it to link schedule weeks.</p>
         </div>
         <div id="history-list" class="p-4 space-y-4 pb-24 pointer-auto">
             <!-- History items injected by JS -->
@@ -1659,7 +1744,7 @@
     </div>
     </div><!-- /app-stage -->
 
-    <!-- Edit Hike Modal with Week Dropdown Selector -->
+    <!-- Edit Hike Modal -->
     <div id="edit-modal" class="fixed inset-0 z-[9999] hidden items-end justify-center bg-black/60 backdrop-blur-sm transition-opacity">
         <div class="sheet w-full max-w-md rounded-t-[32px] p-6 pb-12 transform transition-transform shadow-2xl max-h-[90vh] overflow-y-auto pointer-auto">
             <div class="flex justify-between items-center mb-6">
@@ -1674,10 +1759,9 @@
                 </div>
 
                 <div>
-                    <label class="block text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2">Link to HK 31-Week Schedule (Completes Peaks)</label>
-                    <select id="edit-week-select" class="w-full rounded-xl p-3 text-sm">
-                        <option value="">-- None (Free Hike) --</option>
-                    </select>
+                    <label id="edit-week-label" class="block text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2">Link to HK 31-Week Schedule (Completes Peaks)</label>
+                    <p id="edit-week-summary" class="edit-week-summary">None (free hike)</p>
+                    <div id="edit-week-list" class="edit-week-list" role="group" aria-labelledby="edit-week-label"></div>
                 </div>
 
                 <div>
@@ -3049,8 +3133,53 @@
             return formatted;
         }
 
+        function fallbackHikeWeekIds(hike) {
+            if (!hike || typeof hike !== "object") return [];
+            const ids = [];
+            const push = (value) => {
+                if (typeof value === "boolean" || value == null || value === "" || typeof value === "object") return;
+                const id = Number(value);
+                if (!Number.isInteger(id) || id < 1 || id > 31 || ids.includes(id)) return;
+                ids.push(id);
+            };
+            if (Array.isArray(hike.weekIds)) {
+                for (const value of hike.weekIds) push(value);
+            }
+            push(hike.weekId);
+            ids.sort((left, right) => left - right);
+            return ids;
+        }
+
+        function linkedWeekIds(hike) {
+            if (typeof window.hikeWeekIds === "function") return window.hikeWeekIds(hike);
+            return fallbackHikeWeekIds(hike);
+        }
+
+        function linkedWeeks(hike) {
+            return linkedWeekIds(hike)
+                .map((id) => hk100Data.find((week) => week.id === id))
+                .filter(Boolean);
+        }
+
+        function writeLinkedWeeks(hike, ids) {
+            const weeks = linkedWeekIds({ weekIds: ids, weekId: null });
+            hike.weekId = weeks.length ? weeks[0] : null;
+            hike.weekIds = weeks;
+        }
+
+        function releaseWeekLinks(ids, keepHikeId) {
+            for (const id of ids) {
+                const stillLinked = hikeHistory.some((hike) => (
+                    String(hike.id) !== String(keepHikeId) && linkedWeekIds(hike).includes(id)
+                ));
+                if (stillLinked) continue;
+                delete completedChallenges[id];
+                delete completionDates[id];
+            }
+        }
+
         function displayCompletionDate(weekId) {
-            const linked = hikeHistory.find((item) => item && Number(item.weekId) === Number(weekId));
+            const linked = hikeHistory.find((item) => item && linkedWeekIds(item).includes(Number(weekId)));
             if (linked) {
                 const fromHike = displayHikeDate(linked);
                 if (fromHike) return fromHike;
@@ -3081,6 +3210,7 @@
                 comment: "",
                 photo: null,
                 weekId: null,
+                weekIds: [],
                 createdAt: savedAt.getTime()
             };
 
@@ -3341,18 +3471,12 @@
                 `).join('')}</div>` : '';
                 const weatherHtml = hike.weather && hike.weather !== "--" ? `<span class="hike-weather"><i class="fa-solid fa-cloud-sun"></i> ${escapeHtml(hike.weather)}</span>` : '';
                 
-                let peakInfoHtml = '';
-                if (hike.weekId) {
-                    const matchedWeek = hk100Data.find(w => w.id == hike.weekId);
-                    if (matchedWeek) {
-                        peakInfoHtml = `
-                            <div class="hike-peaks">
-                                <span>${escapeHtml(matchedWeek.week)} · Completed peaks</span>
-                                <p>${escapeHtml(matchedWeek.peaks)}</p>
-                            </div>
-                        `;
-                    }
-                }
+                const peakInfoHtml = linkedWeeks(hike).map((matchedWeek) => `
+                    <div class="hike-peaks">
+                        <span>${escapeHtml(matchedWeek.week)} · Completed peaks</span>
+                        <p>${escapeHtml(matchedWeek.peaks)}</p>
+                    </div>
+                `).join('');
 
                 const trackNote = typeof window.hikeTrackNote === 'function' ? window.hikeTrackNote(hike) : '';
                 const trackNoteHtml = trackNote ? `<p class="hike-note">${escapeHtml(trackNote)}</p>` : '';
@@ -3465,7 +3589,7 @@
                     } catch (err) {}
                 }
                 const tail = result.truncated ? ' The saved track was shortened so it fits on this device.' : '';
-                showIOSAlert('GPX imported', `This hike is in History. Edit it to link a peak week and your scores, the same way as a recorded hike.${tail}`, [
+                showIOSAlert('GPX imported', `This hike is in History. Edit it to link schedule weeks and your scores, the same way as a recorded hike.${tail}`, [
                     { text: 'Edit', style: 'default', action: () => window.openEditModal && window.openEditModal(result.hike.id) },
                     { text: 'Done', style: 'cancel' }
                 ]);
@@ -3487,11 +3611,9 @@
             if (hike.points && hike.points.length > 0) {
                 historyRouteLayer.setLatLngs(hike.points);
                 map.fitBounds(historyRouteLayer.getBounds(), { padding: [50, 50] });
-            } else if (hike.weekId) {
-                const weekItem = hk100Data.find(w => w.id == hike.weekId);
-                if (weekItem) {
-                    map.setView([weekItem.lat, weekItem.lng], 14);
-                }
+            } else {
+                const weekItem = linkedWeeks(hike)[0];
+                if (weekItem) map.setView([weekItem.lat, weekItem.lng], 14);
             }
         };
 
@@ -3504,10 +3626,7 @@
                     action: async () => {
                         const targetHike = hikeHistory.find(h => String(h.id) === String(id));
                         
-                        if (targetHike && targetHike.weekId) {
-                            delete completedChallenges[targetHike.weekId];
-                            delete completionDates[targetHike.weekId];
-                        }
+                        if (targetHike) releaseWeekLinks(linkedWeekIds(targetHike), targetHike.id);
 
                         hikeHistory = hikeHistory.filter(h => String(h.id) !== String(id));
                         refreshTrackerViews();
@@ -3532,20 +3651,7 @@
             currentEditPhotos = storedPhotos.filter((src) => safeImageSrc(src));
             currentEditHiddenPhotos = storedPhotos.filter((src) => !safeImageSrc(src));
             
-            const selectEl = document.getElementById('edit-week-select');
-            selectEl.innerHTML = '<option value="">-- None (Free Hike) --</option>';
-            hk100Data.forEach(w => {
-                const isCompletedByOther = completedChallenges[w.id] && (!hike.weekId || Number(hike.weekId) !== Number(w.id));
-                if (!isCompletedByOther) {
-                    const opt = document.createElement('option');
-                    opt.value = w.id;
-                    opt.textContent = `${w.week}: ${w.peaks} (${w.peakCount} peaks)`;
-                    if (hike.weekId && Number(hike.weekId) === Number(w.id)) {
-                        opt.selected = true;
-                    }
-                    selectEl.appendChild(opt);
-                }
-            });
+            renderEditWeekList(hike);
             
             renderEditPhotos();
             
@@ -3621,29 +3727,106 @@
             if (input) input.click();
         };
 
+        function selectedWeekIdsFromList() {
+            const list = document.getElementById('edit-week-list');
+            if (!list) return [];
+            const ids = [];
+            list.querySelectorAll('.edit-week-check').forEach((box) => {
+                if (box.checked && !box.disabled) ids.push(Number(box.value));
+            });
+            return linkedWeekIds({ weekIds: ids, weekId: null });
+        }
+
+        function updateEditWeekSummary() {
+            const summary = document.getElementById('edit-week-summary');
+            if (!summary) return;
+            const ids = selectedWeekIdsFromList();
+            if (!ids.length) {
+                summary.textContent = 'None (free hike)';
+                return;
+            }
+            const labels = ids.map((id) => {
+                const week = hk100Data.find((item) => item.id === id);
+                return week ? week.week : `Week ${id}`;
+            });
+            summary.textContent = `${labels.join(', ')} · completes peaks`;
+        }
+
+        function renderEditWeekList(hike) {
+            const list = document.getElementById('edit-week-list');
+            if (!list) return;
+            list.replaceChildren();
+            const selected = new Set(linkedWeekIds(hike));
+
+            const none = document.createElement('label');
+            none.className = 'edit-week-option is-none';
+            const noneInput = document.createElement('input');
+            noneInput.type = 'checkbox';
+            noneInput.id = 'edit-week-none';
+            noneInput.checked = selected.size === 0;
+            const noneText = document.createElement('span');
+            noneText.textContent = 'None (Free Hike)';
+            none.append(noneInput, noneText);
+            list.appendChild(none);
+
+            hk100Data.forEach((week) => {
+                const taken = completedChallenges[week.id] === true && !selected.has(week.id);
+                const row = document.createElement('label');
+                row.className = `edit-week-option${taken ? ' is-disabled' : ''}`;
+                const input = document.createElement('input');
+                input.type = 'checkbox';
+                input.className = 'edit-week-check';
+                input.value = String(week.id);
+                input.checked = selected.has(week.id);
+                input.disabled = taken;
+                const text = document.createElement('span');
+                text.textContent = `${week.week}: ${week.peaks} (${week.peakCount} peaks)`;
+                if (taken) {
+                    const note = document.createElement('small');
+                    note.textContent = 'Already completed';
+                    text.appendChild(note);
+                }
+                row.append(input, text);
+                list.appendChild(row);
+            });
+
+            const syncNone = () => {
+                noneInput.checked = selectedWeekIdsFromList().length === 0;
+                updateEditWeekSummary();
+            };
+            noneInput.addEventListener('change', () => {
+                if (noneInput.checked) {
+                    list.querySelectorAll('.edit-week-check').forEach((box) => {
+                        if (!box.disabled) box.checked = false;
+                    });
+                }
+                syncNone();
+            });
+            list.querySelectorAll('.edit-week-check').forEach((box) => {
+                box.addEventListener('change', syncNone);
+            });
+            updateEditWeekSummary();
+        }
+
         window.saveEdit = async function() {
             let index = hikeHistory.findIndex(h => String(h.id) === String(currentEditId));
             if (index !== -1) {
-                const selectedWeekId = document.getElementById('edit-week-select').value;
-                const oldWeekId = hikeHistory[index].weekId;
-                
-                if (oldWeekId && oldWeekId != selectedWeekId) {
-                    delete completedChallenges[oldWeekId];
-                    delete completionDates[oldWeekId];
-                }
+                const hike = hikeHistory[index];
+                const selected = selectedWeekIdsFromList();
+                const removed = linkedWeekIds(hike).filter((id) => !selected.includes(id));
+                releaseWeekLinks(removed, hike.id);
 
                 const typedName = document.getElementById('edit-route-name').value.trim();
-                const originalName = hikeHistory[index].name || "";
+                const originalName = hike.name || "";
                 const shownName = shownHikeName(originalName).trim();
-                hikeHistory[index].name = (typedName === shownName ? String(originalName).trim() : typedName) || "Hike Route";
-                hikeHistory[index].comment = document.getElementById('edit-comment').value.trim();
-                writeHikePhotos(hikeHistory[index], currentEditPhotos.concat(currentEditHiddenPhotos));
-                hikeHistory[index].weekId = selectedWeekId ? parseInt(selectedWeekId) : null;
-                
-                if (selectedWeekId) {
-                    const wId = parseInt(selectedWeekId);
-                    completedChallenges[wId] = true;
-                    completionDates[wId] = hikeHistory[index].date;
+                hike.name = (typedName === shownName ? String(originalName).trim() : typedName) || "Hike Route";
+                hike.comment = document.getElementById('edit-comment').value.trim();
+                writeHikePhotos(hike, currentEditPhotos.concat(currentEditHiddenPhotos));
+                writeLinkedWeeks(hike, selected);
+
+                for (const weekId of selected) {
+                    completedChallenges[weekId] = true;
+                    completionDates[weekId] = hike.date;
                 }
 
                 refreshTrackerViews();
