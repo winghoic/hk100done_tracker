@@ -2703,7 +2703,7 @@
 
             trackLayer = L.polyline([], { color: '#c81018', weight: 6, opacity: 0.95, lineCap: 'round', lineJoin: 'round' }).addTo(map);
             historyRouteLayer = L.polyline([], { color: '#10233a', weight: 6, opacity: 0.95, lineCap: 'round', lineJoin: 'round' }).addTo(map);
-            plannedRouteLayer = L.polyline([], { color: '#e2b03a', weight: 6, opacity: 0.95, lineCap: 'round', lineJoin: 'round' }).addTo(map);
+            plannedRouteLayer = L.polyline([], { color: '#c81018', weight: 6, opacity: 0.95, lineCap: 'round', lineJoin: 'round' }).addTo(map);
             map.on('popupopen', (event) => {
                 const root = event.popup && event.popup.getElement();
                 const button = root && root.querySelector('button.popup-go');

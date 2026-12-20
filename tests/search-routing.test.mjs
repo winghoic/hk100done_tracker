@@ -83,6 +83,9 @@ test("the Scores, Schedule, and Map markup keep search, Route, and Go there", ()
     assert.match(html, />Go there</);
     assert.match(html, /src="\.\/js\/routing\.js"/);
     assert.match(html, /tile\.openstreetmap\.org/);
+    assert.match(html, /plannedRouteLayer = L\.polyline\(\[\], \{ color: '#c81018'/);
+    assert.match(html, /historyRouteLayer = L\.polyline\(\[\], \{ color: '#10233a'/);
+    assert.match(html, /trackLayer = L\.polyline\(\[\], \{ color: '#c81018'/);
     assert.doesNotMatch(html, /maps\.googleapis\.com/);
     assert.doesNotMatch(html, /sportiva/i);
     assert.match(html, /score-coord/);
