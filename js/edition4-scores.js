@@ -327,6 +327,13 @@ export function peaksForWeek(weekId) {
     return EDITION4_PEAKS.filter((peak) => peak.weekId === id);
 }
 
+export function weekMatchesQuery(weekId, listedPeaks, query) {
+    const needle = normalizePeakText(query);
+    if (!needle) return true;
+    if (normalizePeakText(listedPeaks).includes(needle)) return true;
+    return peaksForWeek(weekId).some((peak) => scoreRowMatchesQuery(peak, query));
+}
+
 export function weekPeaksInListedOrder(weekId, listedPeaks) {
     const remaining = peaksForWeek(weekId);
     const names = String(listedPeaks ?? "")
@@ -376,6 +383,7 @@ if (typeof window !== "undefined") {
         formatCoordinates,
         scoreRowMatchesQuery,
         peaksForWeek,
+        weekMatchesQuery,
         weekPeaksInListedOrder,
     };
 }

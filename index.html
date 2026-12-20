@@ -405,6 +405,10 @@
             font-weight: 700;
         }
 
+        #schedule-list .score-empty {
+            margin: 0 16px;
+        }
+
         .home-stack {
             padding-top: calc(12px + var(--safe-area-top));
             gap: 10px;
@@ -1733,6 +1737,9 @@
                 <p id="scheduleScoreText">0 分</p>
             </div>
         </header>
+        <div class="score-search pointer-auto">
+            <input id="schedule-search" type="search" enterkeyhint="search" autocomplete="off" spellcheck="false" placeholder="Search hill name / 搜尋山峰" aria-label="Search hill name">
+        </div>
         
         <div id="schedule-list" class="pb-24 pt-4 space-y-4 pointer-auto">
             <!-- Schedule cards injected by JS -->
@@ -2148,6 +2155,7 @@
         let activeTab = 'map';
         let currentWeatherString = "--";
         let scoreSearchQuery = '';
+        let scheduleSearchQuery = '';
         let plannedRouteToken = 0;
         
         let completedChallenges = {};
@@ -2695,7 +2703,7 @@
 
             trackLayer = L.polyline([], { color: '#c81018', weight: 6, opacity: 0.95, lineCap: 'round', lineJoin: 'round' }).addTo(map);
             historyRouteLayer = L.polyline([], { color: '#10233a', weight: 6, opacity: 0.95, lineCap: 'round', lineJoin: 'round' }).addTo(map);
-            plannedRouteLayer = L.polyline([], { color: '#e2b03a', weight: 6, opacity: 0.95, lineCap: 'round', lineJoin: 'round' }).addTo(map);
+            plannedRouteLayer = L.polyline([], { color: '#c81018', weight: 6, opacity: 0.95, lineCap: 'round', lineJoin: 'round' }).addTo(map);
             map.on('popupopen', (event) => {
                 const root = event.popup && event.popup.getElement();
                 const button = root && root.querySelector('button.popup-go');
@@ -3564,12 +3572,30 @@
             );
         }
 
+        function scheduleWeekMatchesQuery(item, query) {
+            const api = window.hk100Edition4;
+            if (api && typeof api.weekMatchesQuery === 'function') {
+                return api.weekMatchesQuery(item.id, item.peaks, query);
+            }
+            const needle = String(query || '').trim();
+            if (!needle) return true;
+            return String(item.peaks || '').includes(needle);
+        }
+
         function renderScheduleList() {
             const container = document.getElementById('schedule-list');
             if (!container) return;
             container.innerHTML = '';
+
+            const query = scheduleSearchQuery;
+            const weeks = hk100Data.filter(item => scheduleWeekMatchesQuery(item, query));
+            if (!weeks.length) {
+                container.innerHTML = `<div class="score-empty">No weeks match “${escapeHtml(query)}”.</div>`;
+                updateProgressRing();
+                return;
+            }
             
-            hk100Data.forEach(item => {
+            weeks.forEach(item => {
                 const isDone = completedChallenges[item.id] === true;
                 const compDate = displayCompletionDate(item.id);
                 
@@ -3719,6 +3745,14 @@
             scoreSearch.addEventListener('input', () => {
                 scoreSearchQuery = scoreSearch.value || '';
                 renderEdition4(readEditionProgress());
+            });
+        }
+
+        const scheduleSearch = document.getElementById('schedule-search');
+        if (scheduleSearch) {
+            scheduleSearch.addEventListener('input', () => {
+                scheduleSearchQuery = scheduleSearch.value || '';
+                renderScheduleList();
             });
         }
 
