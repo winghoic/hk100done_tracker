@@ -368,6 +368,43 @@
             box-sizing: border-box;
         }
 
+        .score-search {
+            margin: 12px 16px 0;
+            flex-shrink: 0;
+            min-width: 0;
+            max-width: 100%;
+            box-sizing: border-box;
+        }
+
+        .score-search input {
+            display: block;
+            width: 100%;
+            min-height: 44px;
+            box-sizing: border-box;
+            padding: 10px 14px;
+            border-radius: 14px;
+            border: 1px solid rgba(16, 35, 58, 0.18);
+            background: var(--cream);
+            color: var(--navy);
+            font: inherit;
+            font-size: 16px;
+            font-weight: 700;
+            user-select: text;
+            -webkit-user-select: text;
+        }
+
+        .score-search input::placeholder {
+            color: var(--ink-soft);
+            font-weight: 600;
+        }
+
+        .score-empty {
+            padding: 16px 12px 18px;
+            color: var(--ink-soft);
+            font-size: 13px;
+            font-weight: 700;
+        }
+
         .home-stack {
             padding-top: calc(12px + var(--safe-area-top));
             gap: 10px;
@@ -728,6 +765,66 @@
         .peak-facts i {
             color: var(--gold);
             margin-right: 6px;
+        }
+
+        .peak-route {
+            appearance: none;
+            margin-top: 10px;
+            min-height: 44px;
+            width: 100%;
+            border: 0;
+            border-radius: 14px;
+            background: var(--gold);
+            color: var(--navy);
+            font: inherit;
+            font-size: 14px;
+            font-weight: 800;
+            letter-spacing: 0.04em;
+            cursor: pointer;
+        }
+
+        .peak-route:active {
+            transform: scale(0.98);
+        }
+
+        .popup-go {
+            appearance: none;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            margin-top: 8px;
+            min-height: 36px;
+            padding: 6px 12px;
+            border: 0;
+            border-radius: 999px;
+            background: var(--gold);
+            color: var(--navy);
+            font: inherit;
+            font-size: 13px;
+            font-weight: 800;
+            cursor: pointer;
+        }
+
+        #planned-route-banner {
+            position: absolute;
+            left: 16px;
+            right: 72px;
+            bottom: 18px;
+            z-index: 20;
+            display: none;
+            padding: 10px 12px;
+            border-radius: 14px;
+            background: rgba(16, 35, 58, 0.94);
+            color: var(--cream);
+            border: 1px solid rgba(226, 176, 58, 0.35);
+            font-size: 12px;
+            font-weight: 700;
+            line-height: 1.35;
+            pointer-events: auto;
+        }
+
+        #planned-route-banner.is-visible {
+            display: block;
         }
 
         .hike-card {
@@ -1542,6 +1639,7 @@
             <div class="status-dot"></div>
             <span id="map-peaks-remaining">Calculating...</span>
         </div>
+        <div id="planned-route-banner" role="status" aria-live="polite"></div>
     </div>
 
     <!-- View: Record -->
@@ -1656,6 +1754,9 @@
                 <p id="edition4ProgressText" aria-live="polite">0 座 / 0 分</p>
             </div>
         </header>
+        <div class="score-search pointer-auto">
+            <input id="score-search" type="search" enterkeyhint="search" autocomplete="off" spellcheck="false" placeholder="Search hill name / 搜尋山峰" aria-label="Search hill name">
+        </div>
         <div class="score-sheet pointer-auto">
             <div class="score-columns">
                 <span>#</span>
@@ -2017,6 +2118,7 @@
         let recordTrack;
         let recordTrackHalo;
         let historyRouteLayer;
+        let plannedRouteLayer;
         let currentPositionMarker;
         let recordPosMarker;
         let lastFix = null;
@@ -2045,6 +2147,8 @@
         const GEO_SAMPLE_OPTIONS = { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 };
         let activeTab = 'map';
         let currentWeatherString = "--";
+        let scoreSearchQuery = '';
+        let plannedRouteToken = 0;
         
         let completedChallenges = {};
         let completionDates = {};
@@ -2591,6 +2695,17 @@
 
             trackLayer = L.polyline([], { color: '#c81018', weight: 6, opacity: 0.95, lineCap: 'round', lineJoin: 'round' }).addTo(map);
             historyRouteLayer = L.polyline([], { color: '#10233a', weight: 6, opacity: 0.95, lineCap: 'round', lineJoin: 'round' }).addTo(map);
+            plannedRouteLayer = L.polyline([], { color: '#e2b03a', weight: 6, opacity: 0.95, lineCap: 'round', lineJoin: 'round' }).addTo(map);
+            map.on('popupopen', (event) => {
+                const root = event.popup && event.popup.getElement();
+                const button = root && root.querySelector('button.popup-go');
+                if (!button) return;
+                button.addEventListener('click', (clickEvent) => {
+                    clickEvent.preventDefault();
+                    clickEvent.stopPropagation();
+                    goThereFromPopup(button);
+                });
+            });
             updateMapPins();
             window.map = map;
         }
@@ -2694,6 +2809,7 @@
                         <span class="popup-kicker">${weekItem?.week || ''} • ${weekItem?.district || ''}</span>
                         <b class="block text-[15px] leading-tight text-white mb-1 font-extrabold">${peak.name}</b>
                         <span class="text-[11px] text-gray-400 block"><i class="fa-solid fa-arrow-up-right-dots mr-1"></i> ${peak.elev}</span>
+                        <button type="button" class="popup-go" data-go-lat="${peak.lat}" data-go-lng="${peak.lng}" data-go-name="${escapeHtml(peak.name)}">Go there</button>
                     </div>
                 `);
                 hk100Markers.push(marker);
@@ -3278,6 +3394,176 @@
             }
         }
 
+        function setPlannedRouteBanner(text) {
+            const banner = document.getElementById('planned-route-banner');
+            if (!banner) return;
+            if (!text) {
+                banner.textContent = '';
+                banner.classList.remove('is-visible');
+                return;
+            }
+            banner.textContent = text;
+            banner.classList.add('is-visible');
+        }
+
+        function clearPlannedRoute() {
+            plannedRouteToken += 1;
+            if (plannedRouteLayer) plannedRouteLayer.setLatLngs([]);
+            setPlannedRouteBanner('');
+        }
+
+        function formatRouteDistance(meters) {
+            const value = Number(meters);
+            if (!Number.isFinite(value) || value <= 0) return '';
+            if (value < 1000) return `${Math.round(value)} m`;
+            return `${(value / 1000).toFixed(1)} km`;
+        }
+
+        function fitPlannedRoute(latlngs, extraPoints) {
+            if (!map) return;
+            const points = [];
+            (latlngs || []).forEach(point => points.push(point));
+            (extraPoints || []).forEach(point => {
+                if (Array.isArray(point)) points.push(point);
+                else if (point && Number.isFinite(Number(point.lat)) && Number.isFinite(Number(point.lng))) {
+                    points.push([Number(point.lat), Number(point.lng)]);
+                }
+            });
+            if (!points.length) return;
+            const bounds = L.latLngBounds(points);
+            if (!bounds.isValid()) return;
+            map.fitBounds(bounds, { padding: [48, 48], maxZoom: 16, animate: false });
+        }
+
+        function scorePeaksForWeek(weekItem) {
+            const api = window.hk100Edition4;
+            if (api && typeof api.weekPeaksInListedOrder === 'function') {
+                return api.weekPeaksInListedOrder(weekItem.id, weekItem.peaks).map(peak => ({
+                    name: peak.name,
+                    lat: Number(peak.lat),
+                    lng: Number(peak.lng)
+                }));
+            }
+            return all100Peaks.filter(peak => peak.weekId === weekItem.id).map(peak => ({
+                name: peak.name,
+                lat: peak.lat,
+                lng: peak.lng
+            }));
+        }
+
+        async function drawWalkingRoute(points, bannerText) {
+            const routing = window.hk100Routing;
+            if (!routing || typeof routing.fetchWalkingRoute !== 'function') {
+                showIOSAlert('Route unavailable', 'The walking router did not load. Try again in a moment.', [{ text: 'OK', style: 'cancel' }]);
+                return false;
+            }
+            const token = ++plannedRouteToken;
+            switchTab('map');
+            setPlannedRouteBanner('Finding walking route…');
+            const result = await routing.fetchWalkingRoute(points);
+            if (token !== plannedRouteToken) return false;
+            if (!result || !result.ok || !Array.isArray(result.latlngs) || result.latlngs.length < 2) {
+                if (plannedRouteLayer) plannedRouteLayer.setLatLngs([]);
+                setPlannedRouteBanner('');
+                showIOSAlert('No walking route', 'OpenStreetMap could not find a walking route on paths and trails. A straight line is not shown.', [{ text: 'OK', style: 'cancel' }]);
+                return false;
+            }
+            if (historyRouteLayer) historyRouteLayer.setLatLngs([]);
+            plannedRouteLayer.setLatLngs(result.latlngs);
+            fitPlannedRoute(result.latlngs, points);
+            const distance = formatRouteDistance(result.distanceMeters);
+            setPlannedRouteBanner(distance ? `${bannerText} · ${distance}` : bannerText);
+            return true;
+        }
+
+        async function showWeekWalkingRoute(weekId) {
+            const weekItem = hk100Data.find(item => item.id === weekId);
+            if (!weekItem) return;
+            const peaks = scorePeaksForWeek(weekItem).filter(peak => Number.isFinite(peak.lat) && Number.isFinite(peak.lng));
+            if (!peaks.length) {
+                showIOSAlert('No hill coordinates', 'This week has no stored hill coordinates to route.', [{ text: 'OK', style: 'cancel' }]);
+                return;
+            }
+            switchTab('map');
+            if (peaks.length === 1) {
+                clearPlannedRoute();
+                map.setView([peaks[0].lat, peaks[0].lng], 15, { animate: false });
+                setPlannedRouteBanner(`${weekItem.week} · ${peaks[0].name}`);
+                return;
+            }
+            await drawWalkingRoute(peaks, `${weekItem.week} walking route`);
+        }
+
+        function readCurrentPosition() {
+            return new Promise((resolve, reject) => {
+                if (!navigator.geolocation) {
+                    reject(new Error('unavailable'));
+                    return;
+                }
+                navigator.geolocation.getCurrentPosition(
+                    (position) => {
+                        const lat = position && position.coords ? Number(position.coords.latitude) : NaN;
+                        const lng = position && position.coords ? Number(position.coords.longitude) : NaN;
+                        if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+                            reject(new Error('unavailable'));
+                            return;
+                        }
+                        resolve({ lat, lng });
+                    },
+                    (error) => {
+                        const denied = error && (error.code === 1 || error.code === error.PERMISSION_DENIED);
+                        reject(new Error(denied ? 'denied' : 'unavailable'));
+                    },
+                    { enableHighAccuracy: true, timeout: 12000, maximumAge: 5000 }
+                );
+            });
+        }
+
+        async function goThereFromPopup(button) {
+            const lat = Number(button.getAttribute('data-go-lat'));
+            const lng = Number(button.getAttribute('data-go-lng'));
+            const name = button.getAttribute('data-go-name') || 'this hill';
+            if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+            if (map) map.closePopup();
+            switchTab('map');
+            setPlannedRouteBanner('Getting your current position…');
+            let here;
+            try {
+                here = await readCurrentPosition();
+            } catch (error) {
+                const denied = error && error.message === 'denied';
+                if (!denied && lastFix && Number.isFinite(lastFix[0]) && Number.isFinite(lastFix[1])) {
+                    here = { lat: lastFix[0], lng: lastFix[1] };
+                } else {
+                    setPlannedRouteBanner('');
+                    showIOSAlert(
+                        denied ? 'Location denied' : 'Location unavailable',
+                        denied
+                            ? 'Location permission was denied, so a walking route from your position cannot be drawn.'
+                            : 'Your current position is unavailable, so a walking route to this hill cannot be drawn.',
+                        [{ text: 'OK', style: 'cancel' }]
+                    );
+                    return;
+                }
+            }
+            lastFix = [here.lat, here.lng];
+            lastFixAt = Date.now();
+            if (map) {
+                if (!currentPositionMarker) {
+                    currentPositionMarker = L.marker(lastFix, {
+                        icon: mapLocationIcon(),
+                        zIndexOffset: 1000
+                    }).addTo(map);
+                } else {
+                    currentPositionMarker.setLatLng(lastFix);
+                }
+            }
+            await drawWalkingRoute(
+                [{ lat: here.lat, lng: here.lng, name: 'You' }, { lat, lng, name }],
+                `Walking route to ${name}`
+            );
+        }
+
         function renderScheduleList() {
             const container = document.getElementById('schedule-list');
             if (!container) return;
@@ -3307,6 +3593,7 @@
                         <span><i class="fa-solid fa-mountain"></i>${escapeHtml(item.diff)}</span>
                         <span><i class="fa-solid fa-clock"></i>${escapeHtml(item.time)}</span>
                     </div>
+                    <button type="button" class="peak-route" data-week-route="${item.id}">Route</button>
                 `;
                 container.appendChild(card);
             });
@@ -3349,7 +3636,19 @@
             const list = document.getElementById('edition4-list');
             if (!list || !progress.summary) return;
             const api = window.hk100Edition4;
-            list.innerHTML = progress.summary.rows.map(row => {
+            const peaksByRank = new Map((api && Array.isArray(api.peaks) ? api.peaks : []).map(peak => [peak.rank, peak]));
+            const query = scoreSearchQuery;
+            const rows = progress.summary.rows.filter(row => {
+                if (!query) return true;
+                const peak = peaksByRank.get(row.rank) || row;
+                if (api && typeof api.scoreRowMatchesQuery === 'function') return api.scoreRowMatchesQuery(peak, query);
+                return String(row.name || '').includes(query);
+            });
+            if (!rows.length) {
+                list.innerHTML = `<div class="score-empty">No hills match “${escapeHtml(query)}”.</div>`;
+                return;
+            }
+            list.innerHTML = rows.map(row => {
                 const tone = row.hiked ? 'is-hiked' : 'is-open';
                 const place = row.checkIn ? String(row.checkIn) : '';
                 const coord = api && typeof api.formatCoordinates === 'function'
@@ -3413,6 +3712,23 @@
                 button.classList.remove('is-copied');
                 button.setAttribute('aria-label', label);
             }, 1400);
+        }
+
+        const scoreSearch = document.getElementById('score-search');
+        if (scoreSearch) {
+            scoreSearch.addEventListener('input', () => {
+                scoreSearchQuery = scoreSearch.value || '';
+                renderEdition4(readEditionProgress());
+            });
+        }
+
+        const scheduleList = document.getElementById('schedule-list');
+        if (scheduleList) {
+            scheduleList.addEventListener('click', (event) => {
+                const button = event.target.closest('button[data-week-route]');
+                if (!button || !scheduleList.contains(button)) return;
+                showWeekWalkingRoute(Number(button.getAttribute('data-week-route')));
+            });
         }
 
         const edition4List = document.getElementById('edition4-list');
@@ -3625,6 +3941,7 @@
             if (!hike) return;
             
             switchTab('map');
+            clearPlannedRoute();
             
             if (hike.points && hike.points.length > 0) {
                 historyRouteLayer.setLatLngs(hike.points);
@@ -3988,6 +4305,7 @@
         });
     </script>
     <script type="module" src="./js/edition4-scores.js"></script>
+    <script type="module" src="./js/routing.js"></script>
     <script type="module" src="./js/boot.js"></script>
 </body>
 </html>
