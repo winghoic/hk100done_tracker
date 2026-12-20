@@ -252,6 +252,7 @@
         .score-name {
             min-width: 0;
             overflow-wrap: anywhere;
+            cursor: pointer;
         }
 
         .score-columns {
@@ -2824,6 +2825,52 @@
             });
         }
 
+        function scorePeakFromRow(row, tappedName) {
+            const api = window.hk100Edition4;
+            const peaks = api && Array.isArray(api.peaks) ? api.peaks : [];
+            const rank = Number(row && row.getAttribute('data-rank'));
+            if (Number.isFinite(rank)) {
+                const byRank = peaks.find(peak => peak.rank === rank);
+                if (byRank) return byRank;
+            }
+            const matches = api && typeof api.scorePeaksMatchingName === 'function'
+                ? api.scorePeaksMatchingName(tappedName)
+                : peaks.filter(peak => String(peak.name || '') === String(tappedName || ''));
+            return matches[0] || null;
+        }
+
+        function findMapPinForScorePeak(peak) {
+            if (!peak) return null;
+            const wanted = new Set(
+                [peak.repoName, peak.name, ...(Array.isArray(peak.aliases) ? peak.aliases : [])]
+                    .map(name => String(name || '').trim())
+                    .filter(Boolean)
+            );
+            const matches = [];
+            all100Peaks.forEach((mapPeak, index) => {
+                if (Number(mapPeak.weekId) !== Number(peak.weekId)) return;
+                if (!wanted.has(mapPeak.name)) return;
+                if (hk100Markers[index]) matches.push(hk100Markers[index]);
+            });
+            return matches[0] || null;
+        }
+
+        function locateScoreHillOnMap(peak) {
+            const lat = Number(peak && peak.lat);
+            const lng = Number(peak && peak.lng);
+            if (!Number.isFinite(lat) || !Number.isFinite(lng) || !map) return;
+            switchTab('map');
+            const showHill = () => {
+                if (!map || activeTab !== 'map') return;
+                refreshVisibleMap();
+                map.setView([lat, lng], 15, { animate: false });
+                const marker = findMapPinForScorePeak(peak);
+                if (marker && typeof marker.openPopup === 'function') marker.openPopup();
+            };
+            showHill();
+            window.setTimeout(showHill, 60);
+        }
+
         function calculateDistance(lat1, lon1, lat2, lon2) {
             const R = 6371;
             const dLat = (lat2 - lat1) * Math.PI / 180;
@@ -3769,17 +3816,23 @@
         if (edition4List) {
             edition4List.addEventListener('click', (event) => {
                 const button = event.target.closest('button[data-score-copy]');
-                if (!button || !edition4List.contains(button)) return;
-                const text = button.getAttribute('data-score-copy') || '';
-                if (!text) return;
-                copyScoreCoordinate(text).then(() => {
-                    markScoreCopied(button);
-                }).catch(() => {
-                    button.textContent = '未能複製';
-                    window.setTimeout(() => {
-                        if (button.isConnected && button.textContent === '未能複製') button.textContent = '複製';
-                    }, 1400);
-                });
+                if (button && edition4List.contains(button)) {
+                    const text = button.getAttribute('data-score-copy') || '';
+                    if (!text) return;
+                    copyScoreCoordinate(text).then(() => {
+                        markScoreCopied(button);
+                    }).catch(() => {
+                        button.textContent = '未能複製';
+                        window.setTimeout(() => {
+                            if (button.isConnected && button.textContent === '未能複製') button.textContent = '複製';
+                        }, 1400);
+                    });
+                    return;
+                }
+                const nameEl = event.target.closest('.score-name');
+                if (!nameEl || !edition4List.contains(nameEl)) return;
+                const peak = scorePeakFromRow(nameEl.closest('.score-row'), nameEl.textContent);
+                if (peak) locateScoreHillOnMap(peak);
             });
         }
 

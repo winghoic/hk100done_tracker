@@ -322,6 +322,16 @@ export function scoreRowMatchesQuery(peak, query) {
     return scorePeakLabels(peak).some((label) => normalizePeakText(label).includes(needle));
 }
 
+export function scorePeaksMatchingName(name) {
+    const needle = normalizePeakText(name);
+    if (!needle) return [];
+    const exact = EDITION4_PEAKS.filter((peak) =>
+        scorePeakLabels(peak).some((label) => normalizePeakText(label) === needle)
+    );
+    if (exact.length) return exact;
+    return EDITION4_PEAKS.filter((peak) => scoreRowMatchesQuery(peak, name));
+}
+
 export function peaksForWeek(weekId) {
     const id = Number(weekId);
     return EDITION4_PEAKS.filter((peak) => peak.weekId === id);
@@ -382,6 +392,7 @@ if (typeof window !== "undefined") {
         formatTotals,
         formatCoordinates,
         scoreRowMatchesQuery,
+        scorePeaksMatchingName,
         peaksForWeek,
         weekMatchesQuery,
         weekPeaksInListedOrder,

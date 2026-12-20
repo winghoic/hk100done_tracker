@@ -4,6 +4,7 @@ import test from "node:test";
 
 import {
     EDITION4_PEAKS,
+    scorePeaksMatchingName,
     scoreRowMatchesQuery,
     weekMatchesQuery,
     weekPeaksInListedOrder,
@@ -73,6 +74,20 @@ test("week hills keep Scores coordinates and the listed trail order", () => {
     ]);
 });
 
+test("a Scores hill name resolves to one peak, or the first when several match", () => {
+    assert.deepEqual(scorePeaksMatchingName("大帽山").map((peak) => peak.rank), [1]);
+    assert.equal(scorePeaksMatchingName("大帽山")[0].lat, "22.4101175");
+    assert.equal(scorePeaksMatchingName("大帽山")[0].lng, "114.124595");
+    assert.deepEqual(scorePeaksMatchingName("蓮花山（嶼）").map((peak) => peak.rank), [7]);
+    assert.deepEqual(scorePeaksMatchingName("蓮花山（荃灣）").map((peak) => peak.rank), [24]);
+    assert.deepEqual(scorePeaksMatchingName("蓮花山").map((peak) => peak.rank), [7, 24]);
+    assert.equal(scorePeaksMatchingName("蓮花山")[0].lat, "22.2659494");
+    assert.deepEqual(scorePeaksMatchingName("象山").map((peak) => peak.rank), [21, 56]);
+    assert.equal(scorePeaksMatchingName("象山")[0].name, "象山（九龍）");
+    assert.deepEqual(scorePeaksMatchingName("薄刀屻").map((peak) => peak.rank), [37]);
+    assert.deepEqual(scorePeaksMatchingName(""), []);
+});
+
 test("the Scores, Schedule, and Map markup keep search, Route, and Go there", () => {
     assert.match(html, /id="score-search"/);
     assert.match(html, /id="schedule-search"/);
@@ -91,6 +106,18 @@ test("the Scores, Schedule, and Map markup keep search, Route, and Go there", ()
     assert.match(html, /score-coord/);
     assert.match(html, /data-score-copy/);
     assert.match(html, /打卡建議位置/);
+    assert.match(html, /function locateScoreHillOnMap/);
+    assert.match(html, /function scorePeakFromRow/);
+    assert.match(html, /closest\('\.score-name'\)/);
+    assert.match(html, /scorePeaksMatchingName/);
+    const locate = html.slice(html.indexOf("function locateScoreHillOnMap"), html.indexOf("function calculateDistance"));
+    assert.match(locate, /switchTab\('map'\)/);
+    assert.match(locate, /map\.setView\(\[lat, lng\], 15/);
+    assert.match(locate, /openPopup/);
+    const scoresClick = html.slice(html.indexOf("const edition4List"), html.indexOf("function updateProgressRing"));
+    assert.match(scoresClick, /data-score-copy/);
+    assert.match(scoresClick, /locateScoreHillOnMap/);
+    assert.ok(scoresClick.indexOf("data-score-copy") < scoresClick.indexOf("locateScoreHillOnMap"));
 });
 
 test("BRouter requests stay on the free hiking profile and GeoJSON becomes map points", () => {
