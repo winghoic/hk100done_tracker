@@ -309,6 +309,53 @@ function resolveBare(group, tail, found) {
     return null;
 }
 
+export function scorePeakLabels(peak) {
+    if (!peak || typeof peak !== "object") return [];
+    return [peak.name, peak.repoName, ...(Array.isArray(peak.aliases) ? peak.aliases : [])]
+        .map((label) => String(label ?? "").trim())
+        .filter(Boolean);
+}
+
+export function scoreRowMatchesQuery(peak, query) {
+    const needle = normalizePeakText(query);
+    if (!needle) return true;
+    return scorePeakLabels(peak).some((label) => normalizePeakText(label).includes(needle));
+}
+
+export function peaksForWeek(weekId) {
+    const id = Number(weekId);
+    return EDITION4_PEAKS.filter((peak) => peak.weekId === id);
+}
+
+export function weekPeaksInListedOrder(weekId, listedPeaks) {
+    const remaining = peaksForWeek(weekId);
+    const names = String(listedPeaks ?? "")
+        .split(/[,，、]/)
+        .map((name) => name.trim())
+        .filter(Boolean);
+    const ordered = [];
+
+    for (const name of names) {
+        const needle = normalizePeakText(name);
+        if (!needle) continue;
+        let index = remaining.findIndex((peak) => scorePeakLabels(peak).some((label) => normalizePeakText(label) === needle));
+        if (index < 0) {
+            const loose = remaining
+                .map((peak, peakIndex) => ({ peak, peakIndex }))
+                .filter(({ peak }) => scorePeakLabels(peak).some((label) => {
+                    const norm = normalizePeakText(label);
+                    return Boolean(norm) && (norm.includes(needle) || needle.includes(norm));
+                }));
+            if (loose.length === 1) index = loose[0].peakIndex;
+        }
+        if (index < 0) continue;
+        ordered.push(remaining[index]);
+        remaining.splice(index, 1);
+    }
+
+    return ordered.concat(remaining);
+}
+
 function isFree(used, start, end) {
     for (let i = start; i < end; i += 1) {
         if (used[i]) return false;
@@ -327,5 +374,8 @@ if (typeof window !== "undefined") {
         formatScoreTenths,
         formatTotals,
         formatCoordinates,
+        scoreRowMatchesQuery,
+        peaksForWeek,
+        weekPeaksInListedOrder,
     };
 }
