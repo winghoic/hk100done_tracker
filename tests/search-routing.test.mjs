@@ -5,6 +5,7 @@ import test from "node:test";
 import {
     EDITION4_PEAKS,
     scoreRowMatchesQuery,
+    weekMatchesQuery,
     weekPeaksInListedOrder,
 } from "../js/edition4-scores.js";
 import {
@@ -40,6 +41,19 @@ test("Scores search matches Chinese hill names and stored aliases", () => {
     assert.equal(scoreRowMatchesQuery(byName["桃坑峒"], "桃花峗"), true);
 });
 
+test("Schedule search keeps weeks whose hills match Scores names and aliases", () => {
+    assert.equal(weekMatchesQuery(24, "大帽山, 四方山, 妙高台, 禾秧山", ""), true);
+    assert.equal(weekMatchesQuery(24, "大帽山, 四方山, 妙高台, 禾秧山", "大帽"), true);
+    assert.equal(weekMatchesQuery(2, "太平山, 西高山", "大帽"), false);
+    assert.equal(weekMatchesQuery(13, "蓮花山, 鱷魚朝天, 石龍拱, 下花山", "蓮花山"), true);
+    assert.equal(weekMatchesQuery(26, "大東山, 二東山, 蓮花山, 鴨腳瀝", "蓮花山"), true);
+    assert.equal(weekMatchesQuery(23, "大刀屻, 婆髻山", "薄刀屻"), true);
+    assert.equal(weekMatchesQuery(25, "黃嶺, 八仙嶺純陽峰, 犂壁山, 屏風山", "犁壁山"), true);
+    assert.equal(weekMatchesQuery(22, "靈會山, 大磡森, 羗山, 象山", "羌山"), true);
+    assert.equal(weekMatchesQuery(7, "獅子山, 筆架山, 鷹巢山標高柱", "鷹巢山"), true);
+    assert.equal(weekMatchesQuery(1, "打爛埕頂", "鳳凰"), false);
+});
+
 test("week hills keep Scores coordinates and the listed trail order", () => {
     const week26 = weekPeaksInListedOrder(26, "大東山, 二東山, 蓮花山, 鴨腳瀝");
     assert.deepEqual(week26.map((peak) => peak.name), ["大東山", "二東山", "蓮花山（嶼）", "鴨腳瀝"]);
@@ -61,6 +75,7 @@ test("week hills keep Scores coordinates and the listed trail order", () => {
 
 test("the Scores, Schedule, and Map markup keep search, Route, and Go there", () => {
     assert.match(html, /id="score-search"/);
+    assert.match(html, /id="schedule-search"/);
     assert.match(html, /Search hill name/);
     assert.match(html, /data-week-route=/);
     assert.match(html, />Route</);
