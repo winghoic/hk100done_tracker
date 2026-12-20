@@ -10,9 +10,11 @@ import {
 import {
     BROUTER_ENDPOINT,
     BROUTER_PROFILE,
+    OSRM_FOOT_ENDPOINT,
     brouterRequestUrl,
     fetchWalkingRoute,
     latLngsFromGeoJson,
+    osrmFootRequestUrl,
     uniqueRoutePoints,
 } from "../js/routing.js";
 
@@ -85,6 +87,13 @@ test("BRouter requests stay on the free hiking profile and GeoJSON becomes map p
     assert.match(url, /profile=hiking-mountain/);
     assert.match(url, /format=geojson/);
     assert.equal(url.includes("key="), false);
+    assert.equal(OSRM_FOOT_ENDPOINT, "https://routing.openstreetmap.de/routed-foot/route/v1/foot");
+    const osrmUrl = osrmFootRequestUrl([
+        { lat: 22.2760385, lng: 114.1454573 },
+        { lat: 22.2721699, lng: 114.1362938 },
+    ]);
+    assert.match(osrmUrl, /^https:\/\/routing\.openstreetmap\.de\/routed-foot\/route\/v1\/foot\//);
+    assert.equal(osrmUrl.includes("key="), false);
     assert.deepEqual(
         uniqueRoutePoints([
             { lat: "22.2760385", lng: "114.1454573" },
@@ -145,4 +154,30 @@ test("a failed walking lookup does not invent a straight line", async () => {
     assert.equal(routed.ok, true);
     assert.equal(routed.latlngs.length, 3);
     assert.equal(routed.distanceMeters, 1410);
+
+    const fallback = await fetchWalkingRoute(
+        [{ lat: 22.2760385, lng: 114.1454573 }, { lat: 22.2721699, lng: 114.1362938 }],
+        async (url) => {
+            if (String(url).includes("brouter.de")) {
+                return { ok: false, json: async () => ({}) };
+            }
+            assert.match(String(url), /routing\.openstreetmap\.de\/routed-foot/);
+            return {
+                ok: true,
+                json: async () => ({
+                    code: "Ok",
+                    routes: [{
+                        distance: 1411.6,
+                        geometry: {
+                            type: "LineString",
+                            coordinates: [[114.1454573, 22.2760385], [114.14, 22.274], [114.1362938, 22.2721699]],
+                        },
+                    }],
+                }),
+            };
+        },
+    );
+    assert.equal(fallback.ok, true);
+    assert.equal(fallback.latlngs.length, 3);
+    assert.equal(fallback.distanceMeters, 1411.6);
 });

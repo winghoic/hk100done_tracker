@@ -3531,16 +3531,20 @@
             try {
                 here = await readCurrentPosition();
             } catch (error) {
-                setPlannedRouteBanner('');
                 const denied = error && error.message === 'denied';
-                showIOSAlert(
-                    denied ? 'Location denied' : 'Location unavailable',
-                    denied
-                        ? 'Location permission was denied, so a walking route from your position cannot be drawn.'
-                        : 'Your current position is unavailable, so a walking route to this hill cannot be drawn.',
-                    [{ text: 'OK', style: 'cancel' }]
-                );
-                return;
+                if (!denied && lastFix && Number.isFinite(lastFix[0]) && Number.isFinite(lastFix[1])) {
+                    here = { lat: lastFix[0], lng: lastFix[1] };
+                } else {
+                    setPlannedRouteBanner('');
+                    showIOSAlert(
+                        denied ? 'Location denied' : 'Location unavailable',
+                        denied
+                            ? 'Location permission was denied, so a walking route from your position cannot be drawn.'
+                            : 'Your current position is unavailable, so a walking route to this hill cannot be drawn.',
+                        [{ text: 'OK', style: 'cancel' }]
+                    );
+                    return;
+                }
             }
             lastFix = [here.lat, here.lng];
             lastFixAt = Date.now();
