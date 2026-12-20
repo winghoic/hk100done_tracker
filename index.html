@@ -1445,6 +1445,25 @@
             background: transparent;
             border: none;
         }
+        .leaflet-control-attribution {
+            background: rgba(255, 250, 240, 0.88) !important;
+            color: var(--navy);
+            font-size: 10px;
+            line-height: 1.3;
+            max-width: calc(100% - 16px);
+        }
+        .leaflet-control-attribution a {
+            color: var(--navy);
+        }
+        /* Record card covers the default bottom-right corner, so keep OSM
+           credit in the open map strip under the brand and left of zoom. */
+        #record-map .leaflet-top.leaflet-left {
+            top: calc(72px + var(--safe-area-top));
+            left: 8px;
+        }
+        #record-map .leaflet-control-attribution {
+            margin: 0;
+        }
         .leaflet-popup-content-wrapper {
             background: var(--navy) !important;
             color: var(--cream) !important;
@@ -2540,9 +2559,9 @@
         }
 
         function addTerrainTiles(target) {
-            L.tileLayer('https://{s}.google.com/vt/lyrs=p&x={x}&y={y}&z={z}', {
-                maxZoom: 20,
-                subdomains: ['mt0', 'mt1', 'mt2', 'mt3']
+            L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                maxZoom: 19,
+                attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
             }).addTo(target);
         }
 
@@ -2565,8 +2584,7 @@
 
         function initMap() {
             map = L.map('map', {
-                zoomControl: false,
-                attributionControl: false
+                zoomControl: false
             }).setView(HK_CENTER, 11);
             
             addTerrainTiles(map);
@@ -2584,9 +2602,9 @@
             }
             const start = lastFix || HK_CENTER;
             recordMap = L.map('record-map', {
-                zoomControl: false,
-                attributionControl: false
+                zoomControl: false
             }).setView(start, lastFix ? 16 : 12);
+            if (recordMap.attributionControl) recordMap.attributionControl.setPosition('topleft');
             addTerrainTiles(recordMap);
             recordTrackHalo = L.polyline([], { color: '#fffaf0', weight: 10, opacity: 0.95, lineCap: 'round', lineJoin: 'round' }).addTo(recordMap);
             recordTrack = L.polyline([], { color: '#c81018', weight: 6, opacity: 1, lineCap: 'round', lineJoin: 'round' }).addTo(recordMap);
