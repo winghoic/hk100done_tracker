@@ -3098,7 +3098,7 @@
                         <b class="block text-[15px] leading-tight text-white mb-1 font-extrabold">${peak.name}</b>
                         <span class="text-[11px] text-gray-400 block"><i class="fa-solid fa-arrow-up-right-dots mr-1"></i> ${peak.elev}</span>
                         ${peakPhotoPopupHtml(peak, isDone)}
-                        <button type="button" class="popup-go" data-go-lat="${peak.lat}" data-go-lng="${peak.lng}" data-go-name="${escapeHtml(peak.name)}">Go there</button>
+                        ${isDone ? '' : `<button type="button" class="popup-go" data-go-lat="${peak.lat}" data-go-lng="${peak.lng}" data-go-name="${escapeHtml(peak.name)}">Go there</button>`}
                     </div>
                 `, {
                     maxWidth: 240,

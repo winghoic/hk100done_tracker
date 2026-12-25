@@ -88,6 +88,20 @@ test("a Scores hill name resolves to one peak, or the first when several match",
     assert.deepEqual(scorePeaksMatchingName(""), []);
 });
 
+test("Map pin popups hide Go there when that route week is completed", () => {
+    const pins = html.slice(html.indexOf("function updateMapPins"), html.indexOf("function scorePeakFromRow"));
+    assert.match(pins, /const isDone = weekItem \? completedChallenges\[weekItem\.id\] === true : false;/);
+    assert.match(pins, /\$\{isDone \? '' : `<button type="button" class="popup-go"/);
+    assert.match(pins, />Go there<\/button>`\}/);
+    assert.match(pins, /peakPhotoPopupHtml\(peak, isDone\)/);
+    assert.match(html, /function peakIsCompleted/);
+    assert.match(html, /return weekItem \? completedChallenges\[weekItem\.id\] === true : false;/);
+    const refresh = html.slice(html.indexOf("function refreshTrackerViews"), html.indexOf("function persistTracker"));
+    assert.match(refresh, /updateMapPins\(\)/);
+    const release = html.slice(html.indexOf("function releaseWeekLinks"), html.indexOf("function displayCompletionDate"));
+    assert.match(release, /delete completedChallenges\[id\]/);
+});
+
 test("the Scores, Schedule, and Map markup keep search, Route, and Go there", () => {
     assert.match(html, /id="score-search"/);
     assert.match(html, /id="schedule-search"/);
