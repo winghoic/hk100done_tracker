@@ -177,6 +177,12 @@ test("History asks which route peak a conquest photo belongs to, and the Map onl
     assert.doesNotMatch(html, /Replace photo/);
     const popupFn = html.slice(html.indexOf("function peakPhotoPopupHtml"), html.indexOf("function handleMapPopupClick"));
     assert.doesNotMatch(popupFn, /upload|Remove photo|Replace photo/i);
+    const popupPhotoCss = html.slice(html.indexOf(".popup-peak-photo img"), html.indexOf(".hike-peak-photos"));
+    assert.match(popupPhotoCss, /object-fit:\s*contain/);
+    assert.match(popupPhotoCss, /max-width:\s*100%/);
+    assert.match(popupPhotoCss, /max-height:\s*220px/);
+    assert.doesNotMatch(popupPhotoCss, /object-fit:\s*cover/);
+    assert.doesNotMatch(popupPhotoCss, /max-height:\s*84px/);
     assert.match(html, /MAX_WIDTH = 800/);
     assert.match(html, /toDataURL\('image\/jpeg', 0\.6\)/);
     assert.match(html, /class="popup-go"/);
