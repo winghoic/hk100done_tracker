@@ -88,16 +88,22 @@ test("a Scores hill name resolves to one peak, or the first when several match",
     assert.deepEqual(scorePeaksMatchingName(""), []);
 });
 
-test("Map pin popups hide Go there when that route week is completed", () => {
+test("Map pin popups hide Go there only when that completed peak has its own photo", () => {
     const pins = html.slice(html.indexOf("function updateMapPins"), html.indexOf("function scorePeakFromRow"));
     assert.match(pins, /const isDone = weekItem \? completedChallenges\[weekItem\.id\] === true : false;/);
-    assert.match(pins, /\$\{isDone \? '' : `<button type="button" class="popup-go"/);
+    assert.match(pins, /\$\{isDone && peakPhotoSrc\(peak\.id\) \? '' : `<button type="button" class="popup-go"/);
     assert.match(pins, />Go there<\/button>`\}/);
     assert.match(pins, /peakPhotoPopupHtml\(peak, isDone\)/);
-    assert.match(html, /function peakIsCompleted/);
-    assert.match(html, /return weekItem \? completedChallenges\[weekItem\.id\] === true : false;/);
+    assert.doesNotMatch(pins, /\$\{isDone \? '' : `<button type="button" class="popup-go"/);
+    assert.match(html, /function peakPhotoSrc/);
+    assert.match(html, /return entry && entry\.photo \? safeImageSrc\(entry\.photo\) : '';/);
+    const photoSrc = html.slice(html.indexOf("function peakPhotoSrc"), html.indexOf("function peakIsCompleted"));
+    assert.match(photoSrc, /peakRecord\(peakId\)/);
+    assert.match(html, /peakPhotos\[String\(peakId\)\]/);
     const refresh = html.slice(html.indexOf("function refreshTrackerViews"), html.indexOf("function persistTracker"));
     assert.match(refresh, /updateMapPins\(\)/);
+    const savePhoto = html.slice(html.indexOf("async function savePeakPhoto"), html.indexOf("function compressPhotoFile"));
+    assert.match(savePhoto, /refreshTrackerViews\(\)/);
     const release = html.slice(html.indexOf("function releaseWeekLinks"), html.indexOf("function displayCompletionDate"));
     assert.match(release, /delete completedChallenges\[id\]/);
 });
