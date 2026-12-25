@@ -18,6 +18,10 @@ service cloud.firestore {
         allow read, create, update, delete: if isGoogleOwner(userId);
       }
 
+      match /peakPhotos/{peakId} {
+        allow read, create, update, delete: if isGoogleOwner(userId);
+      }
+
       match /backups/{backupId} {
         allow read, create, update, delete: if isGoogleOwner(userId);
       }

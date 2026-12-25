@@ -35,7 +35,7 @@ OAuth consent screen: while the app is in Testing, only listed test users can fi
 
 ## Firestore rules
 
-`firestore.rules` allows a signed-in Google user to read and write only `users/{their uid}` and its `tracker`, `hikes`, and `backups` documents. Every other path is denied.
+`firestore.rules` allows a signed-in Google user to read and write only `users/{their uid}` and its `tracker`, `hikes`, `peakPhotos`, and `backups` documents. Every other path is denied.
 
 Cloud saves work after those rules are published to project `hk100done-tracker`:
 
@@ -57,9 +57,10 @@ Publish the branch that contains `index.html` and `js/`. The site URL is:
 
 - **Guest:** schedule, recording, history, and edits stay in `localStorage` under `hk100_guest_v1`. Older keys `hk100_progress_default-app-id` and `hk100_history_default-app-id` are picked up once.
 - **First Google sign-in:** if the account has no cloud tracker data, this browser’s guest hikes are copied to the account. If both sides have data, they are combined. The same hike id keeps the newer edit; the same week keeps the newer completion change. A backup is written to `users/{uid}/backups/{id}` before that upload. After a successful upload, the guest copy on this device is cleared so it is not imported into a different Google account later.
-- **Later edits:** progress is `users/{uid}/tracker/progress`. Each hike is `users/{uid}/hikes/{hikeId}`. A copy also stays in this browser under `hk100_user_v1_{uid}` so a reload still shows your hikes if the network is down. Firestore persistent cache is enabled when the browser allows it.
+- **Later edits:** progress is `users/{uid}/tracker/progress`. Each hike is `users/{uid}/hikes/{hikeId}`. Each conquest photo is `users/{uid}/peakPhotos/{peakId}`. A copy also stays in this browser under `hk100_user_v1_{uid}` so a reload still shows your hikes if the network is down. Firestore persistent cache is enabled when the browser allows it.
 - **Sign out:** the Google session ends and the screen returns to the guest store. Cloud hikes are not deleted. The next guest session does not show the previous account’s hikes.
 - **Large photos or tracks:** each hike stores up to 3 photos as compressed data URLs on the hike itself. Firebase Storage is not used. A Firestore document must stay under 1 MB. If a hike would be too large, extra photos are left off the cloud copy from the end, then the point list if it still does not fit. Anything left off stays on this device (`photoOmitted` / `pointsOmitted`) and the rest of the hike still syncs. Photos already saved above that count stay on the hike and can still be viewed. Track points are stored in the cloud as `{lat, lng}` objects because Firestore cannot store an array of arrays.
+- **Map pin photos:** after a schedule week is completed, each peak in that week can keep one conquest photo on its Map pin. Photos are stored per peak id, not per hike, so two peaks from the same week can have different pictures. They use the same resize as hike photos (max width 800, JPEG). Each photo is its own Firestore document so the progress record and hike records stay small. A photo larger than 800,000 characters is left off the cloud copy and kept on this device. Backups omit the photo bytes and keep the peak ids. Existing hike photos are not rewritten. Publish the updated `firestore.rules` before signed-in pin photos can sync. Guest photos stay in this browser’s `localStorage` with the rest of the tracker. If the device is out of storage, the new pin photo is refused and earlier hikes and photos stay as they were.
 
 Popup sign-in is the normal path. If the browser blocks the popup, the app continues with a full-page redirect. Safari can still interrupt that redirect when `hk100done-tracker.firebaseapp.com` and GitHub Pages are different sites. The profile line shows the failure, and local hikes stay put.
 

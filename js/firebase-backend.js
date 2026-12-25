@@ -48,12 +48,17 @@ export async function createFirebaseBackend(config = firebaseConfig) {
         async readCloud(uid) {
             const progressSnap = await firestoreMod.getDoc(firestoreMod.doc(db, "users", uid, "tracker", "progress"));
             const hikesSnap = await firestoreMod.getDocs(firestoreMod.collection(db, "users", uid, "hikes"));
+            const peakPhotosSnap = await firestoreMod.getDocs(firestoreMod.collection(db, "users", uid, "peakPhotos"));
             const progress = progressSnap.exists() ? progressSnap.data() : {};
             const hikes = [];
             hikesSnap.forEach((entry) => {
                 hikes.push({ id: entry.id, ...entry.data() });
             });
-            return normalizeState({ ...progress, hikes });
+            const peakPhotos = {};
+            peakPhotosSnap.forEach((entry) => {
+                peakPhotos[entry.id] = entry.data();
+            });
+            return normalizeState({ ...progress, hikes, peakPhotos });
         },
         async writeBackup(uid, backup) {
             const backupId = `backup_${backup.createdAt || Date.now()}`;
@@ -62,13 +67,15 @@ export async function createFirebaseBackend(config = firebaseConfig) {
                 encodeFirestoreValue(backup)
             );
         },
-        async writeState(uid, state, { previousHikeIds = [], profile } = {}) {
-            const plan = cloudDocumentPlan(uid, previousHikeIds, state);
+        async writeState(uid, state, { previousHikeIds = [], previousPeakPhotoIds = [], profile } = {}) {
+            const plan = cloudDocumentPlan(uid, previousHikeIds, state, previousPeakPhotoIds);
             const ops = [];
             if (profile) ops.push({ type: "set", path: plan.profilePath, data: profile, merge: true });
             ops.push({ type: "set", path: plan.progressPath, data: plan.progress, merge: true });
             for (const hike of plan.hikes) ops.push({ type: "set", path: hike.path, data: hike.data, merge: true });
             for (const path of plan.deleteHikePaths) ops.push({ type: "delete", path });
+            for (const photo of plan.peakPhotos) ops.push({ type: "set", path: photo.path, data: photo.data, merge: true });
+            for (const path of plan.deletePeakPhotoPaths) ops.push({ type: "delete", path });
             await commitOps(firestoreMod, db, ops);
         },
     };
