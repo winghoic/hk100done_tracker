@@ -812,7 +812,9 @@
 
         .popup-peak-photo {
             appearance: none;
-            display: block;
+            display: flex;
+            align-items: center;
+            justify-content: center;
             width: 100%;
             margin: 8px 0 0;
             padding: 0;
@@ -823,9 +825,11 @@
 
         .popup-peak-photo img {
             display: block;
-            width: 100%;
-            max-height: 84px;
-            object-fit: cover;
+            width: auto;
+            height: auto;
+            max-width: 100%;
+            max-height: 220px;
+            object-fit: contain;
             border-radius: 10px;
         }
 
