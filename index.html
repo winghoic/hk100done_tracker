@@ -824,7 +824,7 @@
         .popup-peak-photo img {
             display: block;
             width: 100%;
-            max-height: 92px;
+            max-height: 84px;
             object-fit: cover;
             border-radius: 10px;
         }
@@ -2451,17 +2451,52 @@
             if (input) input.click();
         }
 
+        function mapHeaderClearance() {
+            if (!map) return 156;
+            const mapRect = map.getContainer().getBoundingClientRect();
+            let bottom = mapRect.top;
+            ['#view-map .home-brand', '#view-map .home-status'].forEach((selector) => {
+                const node = document.querySelector(selector);
+                if (!node) return;
+                const rect = node.getBoundingClientRect();
+                if (rect.height) bottom = Math.max(bottom, rect.bottom);
+            });
+            return Math.max(120, Math.ceil(bottom - mapRect.top + 10));
+        }
+
+        function fitPeakPopupBelowHeader(popup) {
+            if (!map || !popup || activeTab !== 'map') return;
+            const el = popup.getElement();
+            if (!el) return;
+            const mapRect = map.getContainer().getBoundingClientRect();
+            const popupRect = el.getBoundingClientRect();
+            const minTop = mapRect.top + mapHeaderClearance();
+            const overflowTop = minTop - popupRect.top;
+            if (overflowTop > 1) {
+                map.panBy([0, -overflowTop], { animate: false });
+                return;
+            }
+            const overflowBottom = popupRect.bottom - (mapRect.bottom - 12);
+            if (overflowBottom > 1) map.panBy([0, overflowBottom], { animate: false });
+        }
+
+        function schedulePeakPopupFit(popup) {
+            const fit = () => fitPeakPopupBelowHeader(popup);
+            fit();
+            requestAnimationFrame(fit);
+            window.setTimeout(fit, 80);
+            window.setTimeout(fit, 180);
+            const image = popup && popup.getElement() && popup.getElement().querySelector('img');
+            if (image && !image.complete) image.addEventListener('load', fit, { once: true });
+        }
+
         function reopenPeakPopup(peakId) {
             const marker = hk100Markers.find((item) => String(item.peakId) === String(peakId));
             if (!marker || !map) return;
             const show = () => {
                 if (!map || activeTab !== 'map') return;
-                map.panInside(marker.getLatLng(), {
-                    paddingTopLeft: [16, 150],
-                    paddingBottomRight: [16, 36],
-                    animate: false
-                });
                 marker.openPopup();
+                schedulePeakPopupFit(marker.getPopup());
             };
             show();
             window.setTimeout(show, 80);
@@ -2953,11 +2988,7 @@
             map.on('popupopen', (event) => {
                 const marker = event.popup && event.popup._source;
                 if (!marker || marker.peakId == null) return;
-                map.panInside(marker.getLatLng(), {
-                    paddingTopLeft: [16, 150],
-                    paddingBottomRight: [16, 36],
-                    animate: false
-                });
+                schedulePeakPopupFit(event.popup);
             });
             updateMapPins();
             window.map = map;
@@ -3070,7 +3101,7 @@
                     maxWidth: 240,
                     minWidth: 188,
                     maxHeight: 380,
-                    autoPanPaddingTopLeft: [12, 132],
+                    autoPanPaddingTopLeft: [12, 156],
                     autoPanPaddingBottomRight: [12, 28]
                 });
                 hk100Markers.push(marker);
