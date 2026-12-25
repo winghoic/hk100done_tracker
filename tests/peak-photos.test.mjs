@@ -164,12 +164,19 @@ test("guest mode keeps peak photos on this device across a reload", async () => 
     assert.equal(reloaded.snapshot().state.hikes[0].photo, "history-photo");
 });
 
-test("map popup markup offers peak photo upload only through the completed-pin path", () => {
+test("History asks which route peak a conquest photo belongs to, and the Map only displays it", () => {
     assert.match(html, /id="peak-photo-input"/);
     assert.match(html, /function peakPhotoPopupHtml/);
-    assert.match(html, /if \(!isDone\) return ''/);
-    assert.match(html, /data-peak-upload=/);
-    assert.match(html, /Upload photo/);
+    assert.match(html, /function startHikePeakPhotoUpload/);
+    assert.match(html, /Which peak is this photo for\?/);
+    assert.match(html, /Add peak photo/);
+    assert.match(html, /data-hike-action="peak-photo"/);
+    assert.doesNotMatch(html, /data-peak-upload=/);
+    assert.doesNotMatch(html, /data-peak-remove=/);
+    assert.doesNotMatch(html, /Upload photo/);
+    assert.doesNotMatch(html, /Replace photo/);
+    const popupFn = html.slice(html.indexOf("function peakPhotoPopupHtml"), html.indexOf("function handleMapPopupClick"));
+    assert.doesNotMatch(popupFn, /upload|Remove photo|Replace photo/i);
     assert.match(html, /MAX_WIDTH = 800/);
     assert.match(html, /toDataURL\('image\/jpeg', 0\.6\)/);
     assert.match(html, /class="popup-go"/);

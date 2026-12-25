@@ -829,38 +829,42 @@
             border-radius: 10px;
         }
 
-        .popup-peak-actions {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 8px;
-            margin-top: 8px;
+        .hike-peak-photos {
+            margin-top: 10px;
         }
 
-        .popup-peak-upload,
-        .popup-peak-remove {
+        .hike-peak-photo-list {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 8px;
+            margin-bottom: 8px;
+        }
+
+        .hike-peak-photo {
             appearance: none;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            min-height: 36px;
-            padding: 6px 12px;
+            display: block;
+            width: 100%;
+            padding: 0;
             border: 0;
-            border-radius: 999px;
-            font: inherit;
-            font-size: 13px;
-            font-weight: 800;
+            background: transparent;
+            color: var(--cream);
+            text-align: left;
             cursor: pointer;
         }
 
-        .popup-peak-upload {
-            background: var(--cream);
-            color: var(--navy);
+        .hike-peak-photo img {
+            display: block;
+            width: 100%;
+            height: 84px;
+            object-fit: cover;
+            border-radius: 10px;
         }
 
-        .popup-peak-remove {
-            background: transparent;
-            color: var(--gold-bright);
-            border: 1px solid rgba(226, 176, 58, 0.45);
+        .hike-peak-photo span {
+            display: block;
+            margin-top: 4px;
+            font-size: 12px;
+            font-weight: 800;
         }
 
         #planned-route-banner {
@@ -2400,14 +2404,8 @@
         function peakPhotoPopupHtml(peak, isDone) {
             if (!isDone) return '';
             const src = peakPhotoSrc(peak.id);
-            const photoHtml = src
-                ? `<button type="button" class="popup-peak-photo" data-peak-photo="${peak.id}" aria-label="View conquest photo of ${escapeHtml(peak.name)}"><img src="${src}" alt=""></button>`
-                : '';
-            const uploadLabel = src ? 'Replace photo' : 'Upload photo';
-            const removeHtml = src
-                ? `<button type="button" class="popup-peak-remove" data-peak-remove="${peak.id}">Remove photo</button>`
-                : '';
-            return `${photoHtml}<div class="popup-peak-actions"><button type="button" class="popup-peak-upload" data-peak-upload="${peak.id}">${uploadLabel}</button>${removeHtml}</div>`;
+            if (!src) return '';
+            return `<button type="button" class="popup-peak-photo" data-peak-photo="${peak.id}" aria-label="View conquest photo of ${escapeHtml(peak.name)}"><img src="${src}" alt=""></button>`;
         }
 
         function handleMapPopupClick(event) {
@@ -2426,29 +2424,52 @@
                 event.stopPropagation();
                 const src = peakPhotoSrc(photoButton.getAttribute('data-peak-photo'));
                 if (src) openPhotoViewer(src);
-                return;
-            }
-            const uploadButton = event.target.closest('button.popup-peak-upload');
-            if (uploadButton) {
-                event.preventDefault();
-                event.stopPropagation();
-                requestPeakPhotoUpload(uploadButton.getAttribute('data-peak-upload'));
-                return;
-            }
-            const removeButton = event.target.closest('button.popup-peak-remove');
-            if (removeButton) {
-                event.preventDefault();
-                event.stopPropagation();
-                removePeakPhoto(removeButton.getAttribute('data-peak-remove'));
             }
         }
 
-        function requestPeakPhotoUpload(peakId) {
+        function hikeRoutePeaks(hike) {
+            const weeks = new Set(linkedWeekIds(hike));
+            return all100Peaks.filter((peak) => weeks.has(peak.weekId) && peakIsCompleted(peak));
+        }
+
+        function hikePeakPhotoHtml(hike) {
+            const peaks = hikeRoutePeaks(hike);
+            if (!peaks.length) return '';
+            const thumbs = peaks.map((peak) => {
+                const src = peakPhotoSrc(peak.id);
+                if (!src) return '';
+                return `<button type="button" class="hike-peak-photo" data-peak-photo="${peak.id}" aria-label="View conquest photo of ${escapeHtml(peak.name)}"><img src="${src}" alt=""><span>${escapeHtml(peak.name)}</span></button>`;
+            }).join('');
+            return `<div class="hike-peak-photos">${thumbs ? `<div class="hike-peak-photo-list">${thumbs}</div>` : ''}<button type="button" class="hike-action" data-hike-action="peak-photo" data-hike-id="${escapeHtml(hike.id)}"><i class="fa-solid fa-camera"></i> <span>Add peak photo</span></button></div>`;
+        }
+
+        function openPeakPhotoPicker(peakId) {
             const peak = all100Peaks.find((item) => String(item.id) === String(peakId));
             if (!peakIsCompleted(peak)) return;
             pendingPeakPhotoId = String(peak.id);
             const input = document.getElementById('peak-photo-input');
             if (input) input.click();
+        }
+
+        function startHikePeakPhotoUpload(hikeId) {
+            const hike = hikeHistory.find((item) => String(item.id) === String(hikeId));
+            const peaks = hikeRoutePeaks(hike);
+            if (!peaks.length) {
+                showIOSAlert('No completed peaks', 'Link this hike to a completed schedule week before adding a peak photo.', [{ text: 'OK', style: 'cancel' }]);
+                return;
+            }
+            if (peaks.length === 1) {
+                openPeakPhotoPicker(peaks[0].id);
+                return;
+            }
+            showIOSAlert(
+                'Which peak is this photo for?',
+                'Choose the peak on this route. The photo will show on that Map pin.',
+                peaks.map((peak) => ({
+                    text: peak.name,
+                    action: () => openPeakPhotoPicker(peak.id)
+                })).concat([{ text: 'Cancel', style: 'cancel' }])
+            );
         }
 
         function mapHeaderClearance() {
@@ -2490,18 +2511,6 @@
             if (image && !image.complete) image.addEventListener('load', fit, { once: true });
         }
 
-        function reopenPeakPopup(peakId) {
-            const marker = hk100Markers.find((item) => String(item.peakId) === String(peakId));
-            if (!marker || !map) return;
-            const show = () => {
-                if (!map || activeTab !== 'map') return;
-                marker.openPopup();
-                schedulePeakPopupFit(marker.getPopup());
-            };
-            show();
-            window.setTimeout(show, 80);
-        }
-
         async function savePeakPhoto(peakId, dataUrl) {
             const peak = all100Peaks.find((item) => String(item.id) === String(peakId));
             if (!peakIsCompleted(peak)) return;
@@ -2517,7 +2526,6 @@
                 photoOmitted: false
             };
             refreshTrackerViews();
-            reopenPeakPopup(peak.id);
             try {
                 await persistTracker();
             } catch (error) {
@@ -2530,15 +2538,6 @@
                     );
                 }
             }
-        }
-
-        function removePeakPhoto(peakId) {
-            const peak = all100Peaks.find((item) => String(item.id) === String(peakId));
-            if (!peakIsCompleted(peak) || !peakPhotoSrc(peak.id)) return;
-            showIOSAlert('Remove photo?', 'This peak photo will be removed from the map pin.', [
-                { text: 'Cancel', style: 'cancel' },
-                { text: 'Remove', style: 'destructive', action: () => savePeakPhoto(peak.id, null) }
-            ]);
         }
 
         function compressPhotoFile(file) {
@@ -4201,6 +4200,7 @@
                         </div>
                     </div>
                     ${peakInfoHtml}
+                    ${hikePeakPhotoHtml(hike)}
                     ${commentHtml}
                     ${photoHtml}
                     ${trackNoteHtml}
@@ -4233,11 +4233,18 @@
                 if (savedPhotos[photoIndex]) openPhotoViewer(savedPhotos[photoIndex]);
                 return;
             }
+            const peakPhotoButton = event.target.closest('button[data-peak-photo]');
+            if (peakPhotoButton) {
+                const src = peakPhotoSrc(peakPhotoButton.getAttribute('data-peak-photo'));
+                if (src) openPhotoViewer(src);
+                return;
+            }
             const button = event.target.closest('button[data-hike-action]');
             if (!button) return;
             const id = button.getAttribute('data-hike-id');
             const action = button.getAttribute('data-hike-action');
-            if (action === 'view') viewHikeOnMap(id);
+            if (action === 'peak-photo') startHikePeakPhotoUpload(id);
+            else if (action === 'view') viewHikeOnMap(id);
             else if (action === 'edit') openEditModal(id);
             else if (action === 'delete') deleteHike(id);
             else if (action === 'gpx' && typeof window.downloadHikeGpx === 'function') window.downloadHikeGpx(id);
