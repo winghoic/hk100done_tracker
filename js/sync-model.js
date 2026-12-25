@@ -2,7 +2,10 @@ export const GUEST_STORAGE_KEY = "hk100_guest_v1";
 export const USER_STORAGE_PREFIX = "hk100_user_v1_";
 export const LEGACY_APP_ID = "default-app-id";
 export const CLOUD_HIKE_CHAR_BUDGET = 800000;
+export const CLOUD_PEAK_PHOTO_CHAR_BUDGET = 800000;
 export const MAX_HIKE_PHOTOS = 3;
+export const MIN_PEAK_ID = 1;
+export const MAX_PEAK_ID = 100;
 
 export function hikePhotoList(hike) {
     if (!hike || typeof hike !== "object") return [];
@@ -59,6 +62,7 @@ export function emptyState() {
         completionDates: {},
         challengeMeta: {},
         hikes: [],
+        peakPhotos: {},
     };
 }
 
@@ -131,12 +135,21 @@ export function normalizeState(input) {
     }
     hikes.sort(compareHikesDesc);
 
-    return { completedChallenges, completionDates, challengeMeta, hikes };
+    return {
+        completedChallenges,
+        completionDates,
+        challengeMeta,
+        hikes,
+        peakPhotos: normalizePeakPhotos(source.peakPhotos),
+    };
 }
 
 export function isMeaningfulState(state) {
     const normalized = normalizeState(state);
-    return Object.keys(normalized.completedChallenges).length > 0 || normalized.hikes.length > 0 || hasTombstone(normalized);
+    return Object.keys(normalized.completedChallenges).length > 0
+        || normalized.hikes.length > 0
+        || hasTombstone(normalized)
+        || hasPeakPhotoRecord(normalized);
 }
 
 export function statesEqual(left, right) {
@@ -149,6 +162,7 @@ export function visibleFingerprint(state) {
         completedChallenges: normalized.completedChallenges,
         completionDates: normalized.completionDates,
         hikes: normalized.hikes.map(visibleHike),
+        peakPhotos: visiblePeakPhotos(normalized.peakPhotos),
     });
 }
 
@@ -173,7 +187,17 @@ export function readUserCache(storage, uid) {
 }
 
 export function writeStoredState(storage, key, state) {
-    storage.setItem(key, JSON.stringify(normalizeState(state)));
+    try {
+        storage.setItem(key, JSON.stringify(normalizeState(state)));
+    } catch (error) {
+        const quota = error && (error.name === "QuotaExceededError" || error.code === 22 || error.code === 1014);
+        if (quota) {
+            const wrapped = new Error("This device is out of storage, so the photo could not be saved. Existing hikes and photos were left unchanged.");
+            wrapped.code = "quota-exceeded";
+            throw wrapped;
+        }
+        throw error;
+    }
 }
 
 export function mergeByRecency(base, incoming) {
@@ -185,7 +209,8 @@ export function mergeByRecency(base, incoming) {
         hikes.set(hike.id, existing ? newerHike(existing, hike) : hike);
     }
     const challengeMeta = mergeMeta(left.challengeMeta, right.challengeMeta);
-    return stateFromParts(challengeMeta, [...hikes.values()]);
+    const peakPhotos = mergePeakPhotos(left.peakPhotos, right.peakPhotos);
+    return stateFromParts(challengeMeta, [...hikes.values()], peakPhotos);
 }
 
 export function applyUiEdits(canonical, shown, ui) {
@@ -233,10 +258,27 @@ export function applyUiEdits(canonical, shown, ui) {
         }
     }
 
+    const peakPhotos = { ...base.peakPhotos };
+    const peakIds = new Set([
+        ...Object.keys(before.peakPhotos || {}),
+        ...Object.keys(after.peakPhotos || {}),
+    ]);
+    for (const id of peakIds) {
+        const beforePhoto = peakPhotoValue(before.peakPhotos?.[id]);
+        const afterPhoto = peakPhotoValue(after.peakPhotos?.[id]);
+        if (beforePhoto === afterPhoto) continue;
+        peakPhotos[id] = {
+            photo: afterPhoto,
+            updatedAt: 0,
+            photoOmitted: false,
+        };
+    }
+
     return {
         completedChallenges,
         completionDates,
         hikes: [...hikes.values()],
+        peakPhotos,
     };
 }
 
@@ -272,7 +314,22 @@ export function stampState(previous, next, now) {
         }
     }
 
-    return stateFromParts(meta, hikes);
+    const peakPhotos = { ...prev.peakPhotos };
+    const peakIds = new Set([
+        ...Object.keys(prev.peakPhotos || {}),
+        ...Object.keys(incoming.peakPhotos || {}),
+    ]);
+    for (const id of peakIds) {
+        const wasPhoto = peakPhotoValue(prev.peakPhotos?.[id]);
+        const isPhoto = peakPhotoValue(incoming.peakPhotos?.[id]);
+        if (wasPhoto !== isPhoto) {
+            peakPhotos[id] = { photo: isPhoto, updatedAt: stamp, photoOmitted: false };
+        } else if (!peakPhotos[id] && incoming.peakPhotos?.[id]) {
+            peakPhotos[id] = normalizePeakPhoto(incoming.peakPhotos[id]);
+        }
+    }
+
+    return stateFromParts(meta, hikes, peakPhotos);
 }
 
 export function planAccountLoad({ guest, cache, cloud, now, uid }) {
@@ -315,9 +372,9 @@ export function buildBackup({ reason, createdAt, uid, guest, cache, cloud }) {
         reason,
         createdAt,
         uid: String(uid || ""),
-        guest: shrinkState(guest),
-        cache: shrinkState(cache),
-        cloud: shrinkState(cloud),
+        guest: shrinkStateForBackup(guest),
+        cache: shrinkStateForBackup(cache),
+        cloud: shrinkStateForBackup(cloud),
     };
 }
 
@@ -326,7 +383,25 @@ export function shrinkState(state) {
     return {
         ...normalized,
         hikes: normalized.hikes.map((hike) => shrinkHikeForCloud(hike)),
+        peakPhotos: shrinkPeakPhotosForCloud(normalized.peakPhotos),
     };
+}
+
+export function shrinkPeakPhotoForCloud(entry, maxChars = CLOUD_PEAK_PHOTO_CHAR_BUDGET) {
+    const next = normalizePeakPhoto(entry);
+    if (!next) return { photo: null, updatedAt: 0, photoOmitted: false };
+    if (next.photo && serializedLength(next) > maxChars) {
+        return { photo: null, updatedAt: next.updatedAt, photoOmitted: true };
+    }
+    return next;
+}
+
+export function shrinkPeakPhotosForCloud(peakPhotos, maxChars = CLOUD_PEAK_PHOTO_CHAR_BUDGET) {
+    const shrunk = {};
+    for (const [id, entry] of Object.entries(normalizePeakPhotos(peakPhotos))) {
+        shrunk[id] = shrinkPeakPhotoForCloud(entry, maxChars);
+    }
+    return shrunk;
 }
 
 export function shrinkHikeForCloud(hike, maxChars = CLOUD_HIKE_CHAR_BUDGET) {
@@ -348,11 +423,13 @@ export function shrinkHikeForCloud(hike, maxChars = CLOUD_HIKE_CHAR_BUDGET) {
     return next;
 }
 
-export function cloudDocumentPlan(uid, previousHikeIds, state) {
+export function cloudDocumentPlan(uid, previousHikeIds, state, previousPeakPhotoIds = []) {
     const safeUid = String(uid || "").trim();
     const normalized = shrinkState(state);
     const hikeIds = normalized.hikes.map((hike) => hike.id);
     const previous = new Set((previousHikeIds || []).map((id) => String(id)));
+    const peakPhotoIds = Object.keys(normalized.peakPhotos || {});
+    const previousPeaks = new Set((previousPeakPhotoIds || []).map((id) => String(id)));
     return {
         profilePath: ["users", safeUid],
         progressPath: ["users", safeUid, "tracker", "progress"],
@@ -369,6 +446,13 @@ export function cloudDocumentPlan(uid, previousHikeIds, state) {
         deleteHikePaths: [...previous]
             .filter((id) => !hikeIds.includes(id))
             .map((id) => ["users", safeUid, "hikes", id]),
+        peakPhotos: peakPhotoIds.map((peakId) => ({
+            path: ["users", safeUid, "peakPhotos", peakId],
+            data: { peakId, ...normalized.peakPhotos[peakId] },
+        })),
+        deletePeakPhotoPaths: [...previousPeaks]
+            .filter((id) => !peakPhotoIds.includes(id))
+            .map((id) => ["users", safeUid, "peakPhotos", id]),
         backupCollectionPath: ["users", safeUid, "backups"],
     };
 }
@@ -529,6 +613,7 @@ function readVisible(input) {
         completedChallenges: normalizeCompleted(source.completedChallenges),
         completionDates: normalizeDates(source.completionDates),
         hikes,
+        peakPhotos: normalizePeakPhotos(source.peakPhotos),
     };
 }
 
@@ -688,12 +773,105 @@ function mergeMeta(base, incoming) {
     return merged;
 }
 
-function stateFromParts(challengeMeta, hikes) {
-    return normalizeState({ challengeMeta, hikes });
+function stateFromParts(challengeMeta, hikes, peakPhotos = {}) {
+    return normalizeState({ challengeMeta, hikes, peakPhotos });
 }
 
 function hasTombstone(state) {
     return Object.values(state.challengeMeta || {}).some((entry) => entry && entry.done === false && entry.updatedAt);
+}
+
+function hasPeakPhotoRecord(state) {
+    return Object.values(state.peakPhotos || {}).some((entry) => entry && (entry.photo || entry.updatedAt));
+}
+
+function canonicalPeakId(value) {
+    if (typeof value === "boolean" || value == null || value === "") return null;
+    if (typeof value === "object") return null;
+    const id = Number(value);
+    if (!Number.isInteger(id) || id < MIN_PEAK_ID || id > MAX_PEAK_ID) return null;
+    return String(id);
+}
+
+function normalizePeakPhoto(entry) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+        if (isStoredPhoto(entry)) return { photo: entry, updatedAt: 0, photoOmitted: false };
+        return null;
+    }
+    const photo = isStoredPhoto(entry.photo) ? entry.photo : null;
+    return {
+        photo,
+        updatedAt: finiteNumber(entry.updatedAt),
+        photoOmitted: entry.photoOmitted === true && !photo,
+    };
+}
+
+function normalizePeakPhotos(raw) {
+    const photos = {};
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return photos;
+    for (const [id, value] of Object.entries(raw)) {
+        const peakId = canonicalPeakId(id);
+        if (!peakId) continue;
+        const entry = normalizePeakPhoto(value);
+        if (!entry) continue;
+        if (!entry.photo && !entry.updatedAt && !entry.photoOmitted) continue;
+        photos[peakId] = entry;
+    }
+    return photos;
+}
+
+function peakPhotoValue(entry) {
+    const normalized = normalizePeakPhoto(entry);
+    return normalized && normalized.photo ? normalized.photo : null;
+}
+
+function visiblePeakPhotos(peakPhotos) {
+    const visible = {};
+    for (const [id, entry] of Object.entries(peakPhotos || {})) {
+        visible[id] = peakPhotoValue(entry);
+    }
+    return visible;
+}
+
+function mergePeakPhotos(base, incoming) {
+    const ids = new Set([...Object.keys(base || {}), ...Object.keys(incoming || {})]);
+    const merged = {};
+    for (const id of ids) {
+        const left = base?.[id];
+        const right = incoming?.[id];
+        if (!left) merged[id] = right;
+        else if (!right) merged[id] = left;
+        else if ((left.updatedAt || 0) === (right.updatedAt || 0)) {
+            merged[id] = hydratePeakPhoto(left.photo || !right.photo ? left : right, left.photo ? right : left);
+        } else {
+            const primary = (right.updatedAt || 0) > (left.updatedAt || 0) ? right : left;
+            const secondary = primary === left ? right : left;
+            merged[id] = hydratePeakPhoto(primary, secondary);
+        }
+    }
+    return merged;
+}
+
+function hydratePeakPhoto(primary, fallback) {
+    const photo = primary.photo || (primary.photoOmitted && fallback?.photo ? fallback.photo : null);
+    return {
+        photo,
+        updatedAt: primary.updatedAt || 0,
+        photoOmitted: primary.photoOmitted === true && !photo,
+    };
+}
+
+function shrinkStateForBackup(state) {
+    const shrunk = shrinkState(state);
+    const peakPhotos = {};
+    for (const [id, entry] of Object.entries(shrunk.peakPhotos || {})) {
+        peakPhotos[id] = {
+            photo: null,
+            updatedAt: entry.updatedAt || 0,
+            photoOmitted: Boolean(entry.photo) || entry.photoOmitted === true,
+        };
+    }
+    return { ...shrunk, peakPhotos };
 }
 
 function isStoredPhoto(value) {
@@ -725,6 +903,9 @@ function newestStamp(state) {
     }
     for (const hike of state.hikes || []) {
         newest = Math.max(newest, Number(hike.updatedAt) || 0, Number(hike.createdAt) || 0);
+    }
+    for (const entry of Object.values(state.peakPhotos || {})) {
+        newest = Math.max(newest, Number(entry?.updatedAt) || 0);
     }
     return newest;
 }

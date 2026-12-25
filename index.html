@@ -810,6 +810,59 @@
             cursor: pointer;
         }
 
+        .popup-peak-photo {
+            appearance: none;
+            display: block;
+            width: 100%;
+            margin: 8px 0 0;
+            padding: 0;
+            border: 0;
+            background: transparent;
+            cursor: pointer;
+        }
+
+        .popup-peak-photo img {
+            display: block;
+            width: 100%;
+            max-height: 84px;
+            object-fit: cover;
+            border-radius: 10px;
+        }
+
+        .popup-peak-actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-top: 8px;
+        }
+
+        .popup-peak-upload,
+        .popup-peak-remove {
+            appearance: none;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 36px;
+            padding: 6px 12px;
+            border: 0;
+            border-radius: 999px;
+            font: inherit;
+            font-size: 13px;
+            font-weight: 800;
+            cursor: pointer;
+        }
+
+        .popup-peak-upload {
+            background: var(--cream);
+            color: var(--navy);
+        }
+
+        .popup-peak-remove {
+            background: transparent;
+            color: var(--gold-bright);
+            border: 1px solid rgba(226, 176, 58, 0.45);
+        }
+
         #planned-route-banner {
             position: absolute;
             left: 16px;
@@ -1572,6 +1625,10 @@
             border-radius: 14px !important;
             border: 1px solid rgba(226, 176, 58, 0.45);
         }
+        .leaflet-popup-content {
+            max-height: min(62vh, 380px);
+            overflow: auto;
+        }
         .leaflet-popup-tip {
             background: var(--navy) !important;
         }
@@ -1940,6 +1997,8 @@
         </button>
     </div>
 
+    <input type="file" id="peak-photo-input" accept="image/*" class="hidden">
+
     <div id="photo-viewer" class="photo-viewer" role="dialog" aria-modal="true" aria-hidden="true" aria-label="Hike photo">
         <div id="photo-viewer-stage" class="photo-viewer-stage">
             <img id="photo-viewer-image" alt="Saved hike photo" draggable="false">
@@ -2162,17 +2221,20 @@
         let completedChallenges = {};
         let completionDates = {};
         let hikeHistory = [];
-        let shownState = { completedChallenges: {}, completionDates: {}, hikes: [] };
+        let peakPhotos = {};
+        let pendingPeakPhotoId = null;
+        let shownState = { completedChallenges: {}, completionDates: {}, hikes: [], peakPhotos: {} };
 
         function cloneTrackerState(state) {
-            return JSON.parse(JSON.stringify(state || { completedChallenges: {}, completionDates: {}, hikes: [] }));
+            return JSON.parse(JSON.stringify(state || { completedChallenges: {}, completionDates: {}, hikes: [], peakPhotos: {} }));
         }
 
         function currentTrackerState() {
             return cloneTrackerState({
                 completedChallenges,
                 completionDates,
-                hikes: hikeHistory
+                hikes: hikeHistory,
+                peakPhotos
             });
         }
 
@@ -2183,6 +2245,7 @@
                 completedChallenges = { ...(safe.completedChallenges || {}) };
                 completionDates = { ...(safe.completionDates || {}) };
                 hikeHistory = Array.isArray(safe.hikes) ? safe.hikes.map(hike => ({ ...hike })) : [];
+                peakPhotos = safe.peakPhotos && typeof safe.peakPhotos === 'object' ? cloneTrackerState({ peakPhotos: safe.peakPhotos }).peakPhotos : {};
                 shownState = currentTrackerState();
                 renderScheduleList();
                 renderHistoryList();
@@ -2243,6 +2306,12 @@
             }
             return window.trackerSync.saveEdit(payload.shown, payload.ui).then(() => {
                 shownState = currentTrackerState();
+            }).catch((error) => {
+                window.trackerBridge.replaceState(payload.shown);
+                if (error && error.code === 'quota-exceeded') {
+                    showIOSAlert('Could not save', error.message, [{ text: 'OK', style: 'cancel' }]);
+                }
+                throw error;
             });
         }
 
@@ -2308,6 +2377,216 @@
             if (photos.length > 1) hike.photos = photos.slice(1);
             else delete hike.photos;
             hike.photoOmitted = false;
+        }
+
+        const PEAK_PHOTO_MAX_CHARS = 400000;
+
+        function peakRecord(peakId) {
+            const entry = peakPhotos && peakPhotos[String(peakId)];
+            return entry && typeof entry === 'object' ? entry : null;
+        }
+
+        function peakPhotoSrc(peakId) {
+            const entry = peakRecord(peakId);
+            return entry && entry.photo ? safeImageSrc(entry.photo) : '';
+        }
+
+        function peakIsCompleted(peak) {
+            if (!peak) return false;
+            const weekItem = hk100Data.find((week) => week.id === peak.weekId);
+            return weekItem ? completedChallenges[weekItem.id] === true : false;
+        }
+
+        function peakPhotoPopupHtml(peak, isDone) {
+            if (!isDone) return '';
+            const src = peakPhotoSrc(peak.id);
+            const photoHtml = src
+                ? `<button type="button" class="popup-peak-photo" data-peak-photo="${peak.id}" aria-label="View conquest photo of ${escapeHtml(peak.name)}"><img src="${src}" alt=""></button>`
+                : '';
+            const uploadLabel = src ? 'Replace photo' : 'Upload photo';
+            const removeHtml = src
+                ? `<button type="button" class="popup-peak-remove" data-peak-remove="${peak.id}">Remove photo</button>`
+                : '';
+            return `${photoHtml}<div class="popup-peak-actions"><button type="button" class="popup-peak-upload" data-peak-upload="${peak.id}">${uploadLabel}</button>${removeHtml}</div>`;
+        }
+
+        function handleMapPopupClick(event) {
+            const root = event.target && event.target.closest ? event.target.closest('.leaflet-popup') : null;
+            if (!root) return;
+            const go = event.target.closest('button.popup-go');
+            if (go) {
+                event.preventDefault();
+                event.stopPropagation();
+                goThereFromPopup(go);
+                return;
+            }
+            const photoButton = event.target.closest('button.popup-peak-photo');
+            if (photoButton) {
+                event.preventDefault();
+                event.stopPropagation();
+                const src = peakPhotoSrc(photoButton.getAttribute('data-peak-photo'));
+                if (src) openPhotoViewer(src);
+                return;
+            }
+            const uploadButton = event.target.closest('button.popup-peak-upload');
+            if (uploadButton) {
+                event.preventDefault();
+                event.stopPropagation();
+                requestPeakPhotoUpload(uploadButton.getAttribute('data-peak-upload'));
+                return;
+            }
+            const removeButton = event.target.closest('button.popup-peak-remove');
+            if (removeButton) {
+                event.preventDefault();
+                event.stopPropagation();
+                removePeakPhoto(removeButton.getAttribute('data-peak-remove'));
+            }
+        }
+
+        function requestPeakPhotoUpload(peakId) {
+            const peak = all100Peaks.find((item) => String(item.id) === String(peakId));
+            if (!peakIsCompleted(peak)) return;
+            pendingPeakPhotoId = String(peak.id);
+            const input = document.getElementById('peak-photo-input');
+            if (input) input.click();
+        }
+
+        function mapHeaderClearance() {
+            if (!map) return 156;
+            const mapRect = map.getContainer().getBoundingClientRect();
+            let bottom = mapRect.top;
+            ['#view-map .home-brand', '#view-map .home-status'].forEach((selector) => {
+                const node = document.querySelector(selector);
+                if (!node) return;
+                const rect = node.getBoundingClientRect();
+                if (rect.height) bottom = Math.max(bottom, rect.bottom);
+            });
+            return Math.max(120, Math.ceil(bottom - mapRect.top + 10));
+        }
+
+        function fitPeakPopupBelowHeader(popup) {
+            if (!map || !popup || activeTab !== 'map') return;
+            const el = popup.getElement();
+            if (!el) return;
+            const mapRect = map.getContainer().getBoundingClientRect();
+            const popupRect = el.getBoundingClientRect();
+            const minTop = mapRect.top + mapHeaderClearance();
+            const overflowTop = minTop - popupRect.top;
+            if (overflowTop > 1) {
+                map.panBy([0, -overflowTop], { animate: false });
+                return;
+            }
+            const overflowBottom = popupRect.bottom - (mapRect.bottom - 12);
+            if (overflowBottom > 1) map.panBy([0, overflowBottom], { animate: false });
+        }
+
+        function schedulePeakPopupFit(popup) {
+            const fit = () => fitPeakPopupBelowHeader(popup);
+            fit();
+            requestAnimationFrame(fit);
+            window.setTimeout(fit, 80);
+            window.setTimeout(fit, 180);
+            const image = popup && popup.getElement() && popup.getElement().querySelector('img');
+            if (image && !image.complete) image.addEventListener('load', fit, { once: true });
+        }
+
+        function reopenPeakPopup(peakId) {
+            const marker = hk100Markers.find((item) => String(item.peakId) === String(peakId));
+            if (!marker || !map) return;
+            const show = () => {
+                if (!map || activeTab !== 'map') return;
+                marker.openPopup();
+                schedulePeakPopupFit(marker.getPopup());
+            };
+            show();
+            window.setTimeout(show, 80);
+        }
+
+        async function savePeakPhoto(peakId, dataUrl) {
+            const peak = all100Peaks.find((item) => String(item.id) === String(peakId));
+            if (!peakIsCompleted(peak)) return;
+            if (dataUrl && !safeImageSrc(dataUrl)) return;
+            if (dataUrl && dataUrl.length > PEAK_PHOTO_MAX_CHARS) {
+                showIOSAlert('Photo too large', 'This photo is still too large after compression. Choose a smaller picture.', [{ text: 'OK', style: 'cancel' }]);
+                return;
+            }
+            const previous = cloneTrackerState(shownState);
+            peakPhotos[String(peak.id)] = {
+                photo: dataUrl || null,
+                updatedAt: Date.now(),
+                photoOmitted: false
+            };
+            refreshTrackerViews();
+            reopenPeakPopup(peak.id);
+            try {
+                await persistTracker();
+            } catch (error) {
+                window.trackerBridge.replaceState(previous);
+                if (!(error && error.code === 'quota-exceeded')) {
+                    showIOSAlert(
+                        'Could not save photo',
+                        (error && error.message) || 'This device could not save the photo. Existing hikes and photos were left unchanged.',
+                        [{ text: 'OK', style: 'cancel' }]
+                    );
+                }
+            }
+        }
+
+        function removePeakPhoto(peakId) {
+            const peak = all100Peaks.find((item) => String(item.id) === String(peakId));
+            if (!peakIsCompleted(peak) || !peakPhotoSrc(peak.id)) return;
+            showIOSAlert('Remove photo?', 'This peak photo will be removed from the map pin.', [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Remove', style: 'destructive', action: () => savePeakPhoto(peak.id, null) }
+            ]);
+        }
+
+        function compressPhotoFile(file) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = function(e) {
+                    const img = new Image();
+                    img.onload = function() {
+                        const canvas = document.createElement('canvas');
+                        const MAX_WIDTH = 800;
+                        let scaleSize = MAX_WIDTH / img.width;
+                        if (scaleSize > 1) scaleSize = 1;
+                        canvas.width = img.width * scaleSize;
+                        canvas.height = img.height * scaleSize;
+                        const ctx = canvas.getContext('2d');
+                        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                        const dataUrl = canvas.toDataURL('image/jpeg', 0.6);
+                        if (!safeImageSrc(dataUrl)) {
+                            reject(new Error('invalid'));
+                            return;
+                        }
+                        resolve(dataUrl);
+                    };
+                    img.onerror = () => reject(new Error('invalid'));
+                    img.src = e.target.result;
+                };
+                reader.onerror = () => reject(new Error('invalid'));
+                reader.readAsDataURL(file);
+            });
+        }
+
+        function bindPeakPhotoInput() {
+            const input = document.getElementById('peak-photo-input');
+            if (!input || input.dataset.bound === 'yes') return;
+            input.dataset.bound = 'yes';
+            input.addEventListener('change', async () => {
+                const file = input.files && input.files[0];
+                const peakId = pendingPeakPhotoId;
+                input.value = '';
+                pendingPeakPhotoId = null;
+                if (!file || !peakId) return;
+                try {
+                    const dataUrl = await compressPhotoFile(file);
+                    await savePeakPhoto(peakId, dataUrl);
+                } catch (error) {
+                    showIOSAlert('Photo not saved', 'This picture could not be read. Try another photo.', [{ text: 'OK', style: 'cancel' }]);
+                }
+            });
         }
 
         let photoViewerReturnFocus = null;
@@ -2705,15 +2984,11 @@
             trackLayer = L.polyline([], { color: '#c81018', weight: 6, opacity: 0.95, lineCap: 'round', lineJoin: 'round' }).addTo(map);
             historyRouteLayer = L.polyline([], { color: '#10233a', weight: 6, opacity: 0.95, lineCap: 'round', lineJoin: 'round' }).addTo(map);
             plannedRouteLayer = L.polyline([], { color: '#c81018', weight: 6, opacity: 0.95, lineCap: 'round', lineJoin: 'round' }).addTo(map);
+            map.getContainer().addEventListener('click', handleMapPopupClick);
             map.on('popupopen', (event) => {
-                const root = event.popup && event.popup.getElement();
-                const button = root && root.querySelector('button.popup-go');
-                if (!button) return;
-                button.addEventListener('click', (clickEvent) => {
-                    clickEvent.preventDefault();
-                    clickEvent.stopPropagation();
-                    goThereFromPopup(button);
-                });
+                const marker = event.popup && event.popup._source;
+                if (!marker || marker.peakId == null) return;
+                schedulePeakPopupFit(event.popup);
             });
             updateMapPins();
             window.map = map;
@@ -2812,15 +3087,23 @@
                 });
 
                 const marker = L.marker([peak.lat, peak.lng], { icon: customIcon }).addTo(map);
+                marker.peakId = peak.id;
                 
                 marker.bindPopup(`
                     <div class="p-2 min-w-[180px]">
                         <span class="popup-kicker">${weekItem?.week || ''} • ${weekItem?.district || ''}</span>
                         <b class="block text-[15px] leading-tight text-white mb-1 font-extrabold">${peak.name}</b>
                         <span class="text-[11px] text-gray-400 block"><i class="fa-solid fa-arrow-up-right-dots mr-1"></i> ${peak.elev}</span>
+                        ${peakPhotoPopupHtml(peak, isDone)}
                         <button type="button" class="popup-go" data-go-lat="${peak.lat}" data-go-lng="${peak.lng}" data-go-name="${escapeHtml(peak.name)}">Go there</button>
                     </div>
-                `);
+                `, {
+                    maxWidth: 240,
+                    minWidth: 188,
+                    maxHeight: 380,
+                    autoPanPaddingTopLeft: [12, 156],
+                    autoPanPaddingBottomRight: [12, 28]
+                });
                 hk100Markers.push(marker);
             });
         }
@@ -4375,6 +4658,7 @@
 
         window.addEventListener('load', async function() {
             initMap();
+            bindPeakPhotoInput();
             watchStageSize();
             switchTab('map'); 
             

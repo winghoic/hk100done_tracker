@@ -36,6 +36,7 @@ export function createTrackerSync({
     let state = emptyState();
     let status = guestStatus(configured);
     let uploadedHikeIds = [];
+    let uploadedPeakPhotoIds = [];
     let cloudReadOk = false;
     let listeners = new Set();
     let chain = Promise.resolve();
@@ -89,6 +90,7 @@ export function createTrackerSync({
             uid = null;
             user = null;
             uploadedHikeIds = [];
+            uploadedPeakPhotoIds = [];
             cloudReadOk = false;
             state = readGuestState(storage);
             rememberGuest(state);
@@ -115,6 +117,7 @@ export function createTrackerSync({
             cloud = await backend.readCloud(uid);
             cloudReadOk = true;
             uploadedHikeIds = (cloud.hikes || []).map((hike) => hike.id);
+            uploadedPeakPhotoIds = Object.keys(cloud.peakPhotos || {});
         } catch (error) {
             state = isMeaningfulState(cache) ? cache : guest;
             rememberUser(state);
@@ -141,9 +144,11 @@ export function createTrackerSync({
             if (plan.upload) {
                 await backend.writeState(uid, shrinkState(state), {
                     previousHikeIds: uploadedHikeIds,
+                    previousPeakPhotoIds: uploadedPeakPhotoIds,
                     profile: profileFromUser(user, now()),
                 });
                 uploadedHikeIds = state.hikes.map((hike) => hike.id);
+                uploadedPeakPhotoIds = Object.keys(state.peakPhotos || {});
             }
             if (plan.clearGuest) rememberGuest(emptyState());
             status = statusForPlan(plan, true);
@@ -165,18 +170,42 @@ export function createTrackerSync({
 
     async function persistState() {
         if (mode !== "user" || !backend || !uid) {
-            rememberGuest(state);
+            try {
+                rememberGuest(state);
+            } catch (error) {
+                status = {
+                    level: "error",
+                    message: error?.code === "quota-exceeded"
+                        ? error.message
+                        : "This device could not save the latest change.",
+                };
+                emit();
+                throw error;
+            }
             status = guestStatus(configured);
             emit();
             return;
         }
-        rememberUser(state);
+        try {
+            rememberUser(state);
+        } catch (error) {
+            status = {
+                level: "error",
+                message: error?.code === "quota-exceeded"
+                    ? error.message
+                    : "This device could not save the latest change.",
+            };
+            emit();
+            throw error;
+        }
         try {
             await backend.writeState(uid, shrinkState(state), {
                 previousHikeIds: cloudReadOk ? uploadedHikeIds : [],
+                previousPeakPhotoIds: cloudReadOk ? uploadedPeakPhotoIds : [],
                 profile: profileFromUser(user, now()),
             });
             uploadedHikeIds = state.hikes.map((hike) => hike.id);
+            uploadedPeakPhotoIds = Object.keys(state.peakPhotos || {});
             cloudReadOk = true;
             status = { level: "synced", message: "Saved to your Google account." };
         } catch (error) {
@@ -238,9 +267,16 @@ export function createTrackerSync({
         },
         async saveEdit(shown, ui) {
             return enqueue(async () => {
+                const previous = state;
                 const edited = applyUiEdits(state, shown, ui);
                 state = stampState(state, edited, now());
-                await persistState();
+                try {
+                    await persistState();
+                } catch (error) {
+                    state = previous;
+                    emit();
+                    throw error;
+                }
                 return snapshot();
             });
         },
