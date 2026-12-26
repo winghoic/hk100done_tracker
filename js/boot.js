@@ -18,6 +18,17 @@ import {
     recordingResumePlan,
     writeActiveRecording,
 } from "./recording.js";
+import {
+    COMPASS_MIN_DELTA_DEG,
+    chooseLocationHeading,
+    compassHeadingFromOrientation,
+    headingDelta,
+    motionFromFix,
+    nextMovingState,
+    normalizeHeading,
+    orientationPermissionNeeded,
+    screenOrientationAngle,
+} from "./heading.js";
 
 const RETIRED_STRAVA_KEYS = ["hk100_strava_session_v1", "hk100_strava_oauth_v1"];
 
@@ -74,6 +85,17 @@ window.recordingSession = {
     backgroundNote: BACKGROUND_RECORDING_NOTE,
     restoredNote: RESTORED_RECORDING_NOTE,
     pausedNote: PAUSED_RECORDING_NOTE,
+};
+window.locationHeading = {
+    compassMinDelta: COMPASS_MIN_DELTA_DEG,
+    choose: chooseLocationHeading,
+    compassFromOrientation: compassHeadingFromOrientation,
+    headingDelta,
+    motionFromFix,
+    nextMovingState,
+    normalize: normalizeHeading,
+    permissionNeeded: orientationPermissionNeeded,
+    screenAngle: screenOrientationAngle,
 };
 
 window.downloadHikeGpx = function downloadHikeGpx(id) {

@@ -1608,6 +1608,39 @@
             background: transparent;
             border: none;
         }
+        .current-pos-marker {
+            position: relative;
+            width: 44px;
+            height: 44px;
+        }
+        .current-pos-heading {
+            position: absolute;
+            inset: 0;
+            transform-origin: 50% 50%;
+            pointer-events: none;
+        }
+        .current-pos-cone {
+            position: absolute;
+            left: 50%;
+            top: 1px;
+            width: 0;
+            height: 0;
+            margin-left: -8px;
+            border-left: 8px solid transparent;
+            border-right: 8px solid transparent;
+            border-bottom: 16px solid currentColor;
+            filter: drop-shadow(0 1px 1px rgba(16, 35, 58, 0.35));
+        }
+        .current-pos-dot {
+            position: absolute;
+            left: 50%;
+            top: 50%;
+            width: 20px;
+            height: 20px;
+            margin-left: -10px;
+            margin-top: -10px;
+            box-sizing: border-box;
+        }
         .leaflet-control-attribution {
             background: rgba(255, 250, 240, 0.88) !important;
             color: var(--navy);
@@ -2197,6 +2230,15 @@
         let currentPositionMarker;
         let recordPosMarker;
         let lastFix = null;
+        let currentLocationHeading = null;
+        let locationMoving = false;
+        let lastMotionFix = null;
+        let lastGpsHeading = null;
+        let lastCourseHeading = null;
+        let compassHeading = null;
+        let lastOrientationEvent = null;
+        let orientationListening = false;
+        let orientationPermissionAsked = false;
         let recordIdleFramed = false;
         let hk100Markers = [];
         
@@ -2960,12 +3002,189 @@
             }).addTo(target);
         }
 
+        function headingApi() {
+            return window.locationHeading || null;
+        }
+
+        function finiteLocationHeading(value) {
+            const api = headingApi();
+            if (api && typeof api.normalize === 'function') return api.normalize(value);
+            if (value == null || value === '') return null;
+            const heading = Number(value);
+            if (!Number.isFinite(heading) || heading < 0) return null;
+            return ((heading % 360) + 360) % 360;
+        }
+
+        function currentScreenAngle() {
+            const api = headingApi();
+            if (api && typeof api.screenAngle === 'function') {
+                return api.screenAngle(window.screen, window.orientation);
+            }
+            const angle = window.screen && window.screen.orientation ? Number(window.screen.orientation.angle) : NaN;
+            if (Number.isFinite(angle)) return angle;
+            return Number.isFinite(window.orientation) ? window.orientation : 0;
+        }
+
+        function noteGpsMotion(position) {
+            const api = headingApi();
+            if (!api || typeof api.motionFromFix !== 'function' || !position || !position.coords) return;
+            const motion = api.motionFromFix(lastMotionFix, {
+                latitude: position.coords.latitude,
+                longitude: position.coords.longitude,
+                heading: position.coords.heading,
+                speed: position.coords.speed,
+                timestamp: position.timestamp
+            });
+            lastMotionFix = {
+                latitude: position.coords.latitude,
+                longitude: position.coords.longitude,
+                timestamp: position.timestamp
+            };
+            lastGpsHeading = motion.gpsHeading;
+            lastCourseHeading = motion.courseHeading;
+            if (typeof api.nextMovingState === 'function') {
+                locationMoving = api.nextMovingState(locationMoving, motion.speedMps);
+            }
+            refreshLocationHeading();
+        }
+
+        function refreshLocationHeading() {
+            const api = headingApi();
+            const next = api && typeof api.choose === 'function'
+                ? api.choose({
+                    moving: locationMoving,
+                    gpsHeading: lastGpsHeading,
+                    courseHeading: lastCourseHeading,
+                    compassHeading: compassHeading
+                })
+                : finiteLocationHeading(locationMoving ? (lastGpsHeading ?? lastCourseHeading ?? compassHeading) : compassHeading);
+            const previous = currentLocationHeading;
+            currentLocationHeading = next;
+            const hadHeading = previous != null;
+            const hasHeading = next != null;
+            if (hadHeading !== hasHeading) {
+                paintLocationMarkerIcons();
+                return;
+            }
+            paintHeadingRotation();
+        }
+
+        function paintLocationMarkerIcons() {
+            if (currentPositionMarker) currentPositionMarker.setIcon(mapLocationIcon());
+            if (recordPosMarker) recordPosMarker.setIcon(hikerIcon());
+        }
+
+        function paintHeadingRotation() {
+            if (currentLocationHeading == null) return;
+            [currentPositionMarker, recordPosMarker].forEach(marker => {
+                const el = marker && typeof marker.getElement === 'function' ? marker.getElement() : null;
+                const headingEl = el && el.querySelector('.current-pos-heading');
+                if (headingEl) headingEl.style.transform = 'rotate(' + currentLocationHeading + 'deg)';
+            });
+        }
+
+        function syncLocationMarkerIcon(marker, iconFactory) {
+            if (!marker || typeof iconFactory !== 'function') return;
+            const el = typeof marker.getElement === 'function' ? marker.getElement() : null;
+            const hasCone = !!(el && el.querySelector('.current-pos-heading'));
+            const wantsCone = currentLocationHeading != null;
+            if (hasCone !== wantsCone) marker.setIcon(iconFactory());
+            else paintHeadingRotation();
+        }
+
+        function applyCompassHeading(heading) {
+            const api = headingApi();
+            if (heading == null) return;
+            if (compassHeading != null && api && typeof api.headingDelta === 'function') {
+                const delta = api.headingDelta(compassHeading, heading);
+                const minDelta = Number(api.compassMinDelta);
+                if (delta != null && Number.isFinite(minDelta) && delta < minDelta) return;
+            }
+            compassHeading = heading;
+            refreshLocationHeading();
+        }
+
+        function recomputeCompassHeading() {
+            const api = headingApi();
+            if (!lastOrientationEvent || !api || typeof api.compassFromOrientation !== 'function') return;
+            applyCompassHeading(api.compassFromOrientation(lastOrientationEvent, currentScreenAngle()));
+        }
+
+        function onDeviceOrientation(event) {
+            lastOrientationEvent = event;
+            recomputeCompassHeading();
+        }
+
+        function startOrientationWatch() {
+            if (orientationListening) return;
+            orientationListening = true;
+            window.addEventListener('deviceorientation', onDeviceOrientation, true);
+            window.addEventListener('deviceorientationabsolute', onDeviceOrientation, true);
+            window.addEventListener('orientationchange', recomputeCompassHeading);
+            if (window.screen && window.screen.orientation && typeof window.screen.orientation.addEventListener === 'function') {
+                window.screen.orientation.addEventListener('change', recomputeCompassHeading);
+            }
+        }
+
+        function requestOrientationPermission() {
+            const api = headingApi();
+            const needsPermission = api && typeof api.permissionNeeded === 'function'
+                ? api.permissionNeeded(window.DeviceOrientationEvent)
+                : (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function');
+            if (!needsPermission) {
+                startOrientationWatch();
+                return;
+            }
+            if (orientationPermissionAsked) return;
+            orientationPermissionAsked = true;
+            DeviceOrientationEvent.requestPermission()
+                .then(state => {
+                    if (state === 'granted') startOrientationWatch();
+                })
+                .catch(() => {});
+        }
+
+        function installOrientationHeading() {
+            const api = headingApi();
+            const needsPermission = api && typeof api.permissionNeeded === 'function'
+                ? api.permissionNeeded(window.DeviceOrientationEvent)
+                : (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function');
+            if (!needsPermission) {
+                startOrientationWatch();
+                return;
+            }
+            const onGesture = () => {
+                window.removeEventListener('pointerdown', onGesture, true);
+                window.removeEventListener('touchend', onGesture, true);
+                window.removeEventListener('click', onGesture, true);
+                requestOrientationPermission();
+            };
+            window.addEventListener('pointerdown', onGesture, true);
+            window.addEventListener('touchend', onGesture, true);
+            window.addEventListener('click', onGesture, true);
+        }
+
         function locationDotIcon(color) {
+            const heading = finiteLocationHeading(currentLocationHeading);
+            if (heading == null) {
+                return L.divIcon({
+                    html: '<div class="w-5 h-5 rounded-full border-4 border-white shadow-md" style="background:' + color + '"></div>',
+                    className: 'current-pos-icon',
+                    iconSize: [20, 20],
+                    iconAnchor: [10, 10]
+                });
+            }
             return L.divIcon({
-                html: '<div class="w-5 h-5 rounded-full border-4 border-white shadow-md" style="background:' + color + '"></div>',
+                html:
+                    '<div class="current-pos-marker">' +
+                        '<div class="current-pos-heading" style="transform:rotate(' + heading + 'deg);color:' + color + '">' +
+                            '<div class="current-pos-cone"></div>' +
+                        '</div>' +
+                        '<div class="current-pos-dot rounded-full border-4 border-white shadow-md" style="background:' + color + '"></div>' +
+                    '</div>',
                 className: 'current-pos-icon',
-                iconSize: [20, 20],
-                iconAnchor: [10, 10]
+                iconSize: [44, 44],
+                iconAnchor: [22, 22]
             });
         }
 
@@ -3025,6 +3244,7 @@
                 recordPosMarker = L.marker(lastFix, { icon: hikerIcon() }).addTo(recordMap);
             } else {
                 recordPosMarker.setLatLng(lastFix);
+                syncLocationMarkerIcon(recordPosMarker, hikerIcon);
             }
         }
 
@@ -3189,6 +3409,7 @@
 
             lastFix = latLng;
             lastFixAt = Date.now();
+            noteGpsMotion(position);
 
             if (map) {
                 if (!currentPositionMarker) {
@@ -3198,6 +3419,7 @@
                     }).addTo(map);
                 } else {
                     currentPositionMarker.setLatLng(latLng);
+                    syncLocationMarkerIcon(currentPositionMarker, mapLocationIcon);
                 }
             }
 
@@ -3897,6 +4119,7 @@
                     }).addTo(map);
                 } else {
                     currentPositionMarker.setLatLng(lastFix);
+                    syncLocationMarkerIcon(currentPositionMarker, mapLocationIcon);
                 }
             }
             await drawWalkingRoute(
@@ -4678,6 +4901,7 @@
             restoreActiveRecording();
             installRecordingLifecycle();
             armPositionWatch();
+            installOrientationHeading();
 
             if (typeof window.startTrackerSync === 'function') await window.startTrackerSync();
             else {
