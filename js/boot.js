@@ -26,8 +26,11 @@ import {
     motionFromFix,
     nextMovingState,
     normalizeHeading,
+    beginOrientationPermissionAsk,
     orientationPermissionNeeded,
+    settleOrientationPermission,
     screenOrientationAngle,
+    ORIENTATION_PERMISSION_EVENTS,
 } from "./heading.js";
 
 const RETIRED_STRAVA_KEYS = ["hk100_strava_session_v1", "hk100_strava_oauth_v1"];
@@ -95,6 +98,9 @@ window.locationHeading = {
     nextMovingState,
     normalize: normalizeHeading,
     permissionNeeded: orientationPermissionNeeded,
+    permissionEvents: ORIENTATION_PERMISSION_EVENTS,
+    beginPermissionAsk: beginOrientationPermissionAsk,
+    settlePermission: settleOrientationPermission,
     screenAngle: screenOrientationAngle,
 };
 
