@@ -5,15 +5,19 @@ import test from "node:test";
 import {
     COURSE_MIN_MOVE_M,
     MOVING_SPEED_MPS,
+    ORIENTATION_PERMISSION_EVENTS,
     STILL_SPEED_MPS,
+    beginOrientationPermissionAsk,
     chooseLocationHeading,
     compassHeadingFromOrientation,
     headingDelta,
     motionFromFix,
     nextMovingState,
     normalizeHeading,
+    orientationPermissionMayAsk,
     orientationPermissionNeeded,
     screenOrientationAngle,
+    settleOrientationPermission,
 } from "../js/heading.js";
 
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
@@ -100,6 +104,29 @@ test("iPhone compass heading uses webkit values and the current screen angle", (
     assert.equal(orientationPermissionNeeded({}), false);
 });
 
+test("compass permission waits for touchend or click, and a failed ask can be tried again", () => {
+    assert.deepEqual([...ORIENTATION_PERMISSION_EVENTS], ["touchend", "click"]);
+    assert.equal(orientationPermissionMayAsk({ pending: false, granted: false }), true);
+    assert.equal(orientationPermissionMayAsk({ pending: true, granted: false }), false);
+    assert.equal(orientationPermissionMayAsk({ pending: false, granted: true }), false);
+
+    const first = beginOrientationPermissionAsk({ pending: false, granted: false });
+    assert.deepEqual(first, { ask: true, pending: true, granted: false });
+    assert.deepEqual(beginOrientationPermissionAsk(first), { ask: false, pending: true, granted: false });
+
+    const failed = settleOrientationPermission(first, "failed");
+    assert.deepEqual(failed, { pending: false, granted: false });
+    assert.deepEqual(beginOrientationPermissionAsk(failed), { ask: true, pending: true, granted: false });
+
+    const denied = settleOrientationPermission({ pending: true, granted: false }, "denied");
+    assert.deepEqual(denied, { pending: false, granted: false });
+    assert.equal(orientationPermissionMayAsk(denied), true);
+
+    const granted = settleOrientationPermission({ pending: true, granted: false }, "granted");
+    assert.deepEqual(granted, { pending: false, granted: true });
+    assert.deepEqual(beginOrientationPermissionAsk(granted), { ask: false, pending: false, granted: true });
+});
+
 test("a walking GPS step reports course, and a short scribble does not invent one", () => {
     assert.equal(COURSE_MIN_MOVE_M, 3);
     const start = {
@@ -141,9 +168,33 @@ test("the live Map and Record markers keep their colours and can show a heading 
     assert.match(html, /deviceorientation/);
     assert.match(html, /DeviceOrientationEvent\.requestPermission/);
     assert.match(html, /installOrientationHeading/);
-    assert.match(html, /pointerdown/);
     assert.doesNotMatch(html, /showIOSAlert\([^)]*compass/i);
     assert.match(boot, /locationHeading/);
     assert.match(boot, /heading\.js/);
     assert.match(boot, /chooseLocationHeading/);
+    assert.match(boot, /ORIENTATION_PERMISSION_EVENTS/);
+    assert.match(boot, /beginOrientationPermissionAsk/);
+    assert.match(boot, /settleOrientationPermission/);
+
+    const install = html.slice(
+        html.indexOf("function installOrientationHeading"),
+        html.indexOf("function locationDotIcon"),
+    );
+    const request = html.slice(
+        html.indexOf("function requestOrientationPermission"),
+        html.indexOf("function installOrientationHeading"),
+    );
+    assert.match(install, /orientationPermissionEvents\(\)/);
+    assert.match(install, /addEventListener\(type, orientationPermissionGesture, true\)/);
+    assert.match(install, /orientationPermissionGesture = \(\) => \{\s*requestOrientationPermission\(\);/);
+    assert.doesNotMatch(install, /pointerdown/);
+    assert.doesNotMatch(install, /if \(!needsPermission\) \{\s*startOrientationWatch\(\);\s*return;\s*\}\s*requestOrientationPermission/);
+    assert.match(html, /return \['touchend', 'click'\]/);
+    assert.match(request, /beginOrientationPermissionAsk/);
+    assert.match(request, /settleOrientationPermission\('failed'\)/);
+    assert.match(request, /stopOrientationPermissionGestures/);
+    assert.doesNotMatch(html, /orientationPermissionAsked/);
+    const loadHandler = html.slice(html.indexOf("window.addEventListener('load'"));
+    assert.match(loadHandler, /installOrientationHeading\(\);/);
+    assert.doesNotMatch(loadHandler, /requestOrientationPermission/);
 });

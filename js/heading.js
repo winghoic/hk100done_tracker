@@ -27,6 +27,29 @@ export function orientationPermissionNeeded(orientationEvent) {
     return typeof orientationEvent?.requestPermission === "function";
 }
 
+// iOS counts touchend and click as user activation. Touch pointerdown does not.
+export const ORIENTATION_PERMISSION_EVENTS = Object.freeze(["touchend", "click"]);
+
+export function orientationPermissionMayAsk(state = {}) {
+    return state.granted !== true && state.pending !== true;
+}
+
+export function beginOrientationPermissionAsk(state = {}) {
+    if (!orientationPermissionMayAsk(state)) {
+        return {
+            ask: false,
+            pending: state.pending === true,
+            granted: state.granted === true,
+        };
+    }
+    return { ask: true, pending: true, granted: false };
+}
+
+export function settleOrientationPermission(state = {}, outcome) {
+    if (outcome === "granted") return { pending: false, granted: true };
+    return { pending: false, granted: state.granted === true };
+}
+
 export function screenOrientationAngle(screenLike, windowOrientation) {
     const angle = Number(screenLike?.orientation?.angle);
     if (Number.isFinite(angle)) return angle;

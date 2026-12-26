@@ -2238,7 +2238,8 @@
         let compassHeading = null;
         let lastOrientationEvent = null;
         let orientationListening = false;
-        let orientationPermissionAsked = false;
+        let orientationPermission = { pending: false, granted: false };
+        let orientationPermissionGesture = null;
         let recordIdleFramed = false;
         let hk100Markers = [];
         
@@ -3126,6 +3127,45 @@
             }
         }
 
+        function orientationPermissionEvents() {
+            const api = headingApi();
+            if (api && Array.isArray(api.permissionEvents) && api.permissionEvents.length) {
+                return api.permissionEvents;
+            }
+            return ['touchend', 'click'];
+        }
+
+        function stopOrientationPermissionGestures() {
+            if (!orientationPermissionGesture) return;
+            orientationPermissionEvents().forEach(type => {
+                window.removeEventListener(type, orientationPermissionGesture, true);
+            });
+            orientationPermissionGesture = null;
+        }
+
+        function beginOrientationPermissionAsk() {
+            const api = headingApi();
+            if (api && typeof api.beginPermissionAsk === 'function') {
+                return api.beginPermissionAsk(orientationPermission);
+            }
+            if (orientationPermission.granted || orientationPermission.pending) {
+                return { ask: false, pending: orientationPermission.pending, granted: orientationPermission.granted };
+            }
+            return { ask: true, pending: true, granted: false };
+        }
+
+        function settleOrientationPermission(outcome) {
+            const api = headingApi();
+            if (api && typeof api.settlePermission === 'function') {
+                orientationPermission = api.settlePermission(orientationPermission, outcome);
+                return orientationPermission;
+            }
+            orientationPermission = outcome === 'granted'
+                ? { pending: false, granted: true }
+                : { pending: false, granted: orientationPermission.granted === true };
+            return orientationPermission;
+        }
+
         function requestOrientationPermission() {
             const api = headingApi();
             const needsPermission = api && typeof api.permissionNeeded === 'function'
@@ -3135,13 +3175,20 @@
                 startOrientationWatch();
                 return;
             }
-            if (orientationPermissionAsked) return;
-            orientationPermissionAsked = true;
+            const attempt = beginOrientationPermissionAsk();
+            orientationPermission = { pending: attempt.pending, granted: attempt.granted };
+            if (!attempt.ask) return;
             DeviceOrientationEvent.requestPermission()
                 .then(state => {
-                    if (state === 'granted') startOrientationWatch();
+                    const settled = settleOrientationPermission(state);
+                    if (settled.granted) {
+                        startOrientationWatch();
+                        stopOrientationPermissionGestures();
+                    }
                 })
-                .catch(() => {});
+                .catch(() => {
+                    settleOrientationPermission('failed');
+                });
         }
 
         function installOrientationHeading() {
@@ -3153,15 +3200,12 @@
                 startOrientationWatch();
                 return;
             }
-            const onGesture = () => {
-                window.removeEventListener('pointerdown', onGesture, true);
-                window.removeEventListener('touchend', onGesture, true);
-                window.removeEventListener('click', onGesture, true);
+            orientationPermissionGesture = () => {
                 requestOrientationPermission();
             };
-            window.addEventListener('pointerdown', onGesture, true);
-            window.addEventListener('touchend', onGesture, true);
-            window.addEventListener('click', onGesture, true);
+            orientationPermissionEvents().forEach(type => {
+                window.addEventListener(type, orientationPermissionGesture, true);
+            });
         }
 
         function locationDotIcon(color) {
