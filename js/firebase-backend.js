@@ -46,19 +46,28 @@ export async function createFirebaseBackend(config = firebaseConfig) {
             await authMod.signOut(auth);
         },
         async readCloud(uid) {
-            const progressSnap = await firestoreMod.getDoc(firestoreMod.doc(db, "users", uid, "tracker", "progress"));
-            const hikesSnap = await firestoreMod.getDocs(firestoreMod.collection(db, "users", uid, "hikes"));
-            const peakPhotosSnap = await firestoreMod.getDocs(firestoreMod.collection(db, "users", uid, "peakPhotos"));
-            const progress = progressSnap.exists() ? progressSnap.data() : {};
-            const hikes = [];
-            hikesSnap.forEach((entry) => {
-                hikes.push({ id: entry.id, ...entry.data() });
+            return readCloudCollections({
+                readProgress: async () => {
+                    const progressSnap = await firestoreMod.getDoc(firestoreMod.doc(db, "users", uid, "tracker", "progress"));
+                    return progressSnap.exists() ? progressSnap.data() : {};
+                },
+                readHikes: async () => {
+                    const hikesSnap = await firestoreMod.getDocs(firestoreMod.collection(db, "users", uid, "hikes"));
+                    const hikes = [];
+                    hikesSnap.forEach((entry) => {
+                        hikes.push({ id: entry.id, ...entry.data() });
+                    });
+                    return hikes;
+                },
+                readPeakPhotos: async () => {
+                    const peakPhotosSnap = await firestoreMod.getDocs(firestoreMod.collection(db, "users", uid, "peakPhotos"));
+                    const peakPhotos = {};
+                    peakPhotosSnap.forEach((entry) => {
+                        peakPhotos[entry.id] = entry.data();
+                    });
+                    return peakPhotos;
+                },
             });
-            const peakPhotos = {};
-            peakPhotosSnap.forEach((entry) => {
-                peakPhotos[entry.id] = entry.data();
-            });
-            return normalizeState({ ...progress, hikes, peakPhotos });
         },
         async writeBackup(uid, backup) {
             const backupId = `backup_${backup.createdAt || Date.now()}`;
@@ -79,6 +88,43 @@ export async function createFirebaseBackend(config = firebaseConfig) {
             await commitOps(firestoreMod, db, ops);
         },
     };
+}
+
+export async function readCloudCollections({ readProgress, readHikes, readPeakPhotos }) {
+    const [progressResult, hikesResult, peakPhotosResult] = await Promise.all([
+        settleRead(readProgress),
+        settleRead(readHikes),
+        settleRead(readPeakPhotos),
+    ]);
+
+    // Hike membership has to come from a successful hikes read. If that read
+    // fails, keep throwing so the caller can fall back to this browser's cache.
+    if (!hikesResult.ok) throw hikesResult.error;
+
+    const progress = progressResult.ok && progressResult.value && typeof progressResult.value === "object"
+        ? progressResult.value
+        : {};
+    const hikes = Array.isArray(hikesResult.value) ? hikesResult.value : [];
+    const peakPhotos = peakPhotosResult.ok && peakPhotosResult.value && typeof peakPhotosResult.value === "object"
+        ? peakPhotosResult.value
+        : {};
+    const state = normalizeState({ ...progress, hikes, peakPhotos });
+    return {
+        ...state,
+        cloudRead: {
+            progress: progressResult.ok,
+            hikes: true,
+            peakPhotos: peakPhotosResult.ok,
+        },
+    };
+}
+
+async function settleRead(read) {
+    try {
+        return { ok: true, value: await read() };
+    } catch (error) {
+        return { ok: false, error };
+    }
 }
 
 function openFirestore(firestoreMod, app) {

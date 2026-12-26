@@ -293,6 +293,7 @@ export function stampState(previous, next, now) {
         return {
             ...hike,
             updatedAt: changed ? stamp : Number(old.updatedAt) || stamp,
+            pendingUpload: changed ? true : old.pendingUpload === true,
         };
     });
 
@@ -336,9 +337,14 @@ export function planAccountLoad({ guest, cache, cloud, now, uid }) {
     const guestState = normalizeState(guest);
     const cacheState = normalizeState(cache);
     const cloudState = normalizeState(cloud);
-    let state = mergeByRecency(cloudState, cacheState);
+    const hikesAuthoritative = cloudHikesAuthoritative(cloud);
+    const cacheForMerge = hikesAuthoritative
+        ? cacheHikesForCloudMerge(cacheState, cloudState)
+        : cacheState;
+    let state = mergeByRecency(cloudState, cacheForMerge);
     const guestMeaningful = isMeaningfulState(guestState);
     if (guestMeaningful) state = mergeByRecency(state, guestState);
+    state = clearUploadedPendingFlags(state, cloudState, hikesAuthoritative);
 
     const cloudMeaningful = isMeaningfulState(cloudState);
     const upload = !statesEqual(state, cloudState);
@@ -407,6 +413,7 @@ export function shrinkPeakPhotosForCloud(peakPhotos, maxChars = CLOUD_PEAK_PHOTO
 export function shrinkHikeForCloud(hike, maxChars = CLOUD_HIKE_CHAR_BUDGET) {
     const next = { ...normalizeHike(hike) };
     if (!next) return hike;
+    delete next.pendingUpload;
     const originalCount = hikePhotoList(next).length;
     let guard = originalCount;
     while (serializedLength(next) > maxChars && guard > 0 && hikePhotoList(next).length) {
@@ -640,6 +647,7 @@ function normalizeHike(hike) {
         photoOmitted: hike.photoOmitted === true,
         pointsOmitted: hike.pointsOmitted === true,
         pointCount: finiteNumber(hike.pointCount) || points.length,
+        pendingUpload: hike.pendingUpload === true,
     };
 }
 
@@ -894,6 +902,31 @@ function writeHikePhotoFields(target, list) {
 
 function serializedLength(value) {
     return JSON.stringify(value).length;
+}
+
+function cloudHikesAuthoritative(cloud) {
+    if (!cloud || typeof cloud !== "object") return true;
+    if (!cloud.cloudRead || typeof cloud.cloudRead !== "object") return true;
+    return cloud.cloudRead.hikes !== false;
+}
+
+function cacheHikesForCloudMerge(cacheState, cloudState) {
+    const cloudIds = new Set(cloudState.hikes.map((hike) => hike.id));
+    return {
+        ...cacheState,
+        hikes: cacheState.hikes.filter((hike) => cloudIds.has(hike.id) || hike.pendingUpload === true),
+    };
+}
+
+function clearUploadedPendingFlags(state, cloudState, hikesAuthoritative) {
+    if (!hikesAuthoritative) return state;
+    const cloudIds = new Set(cloudState.hikes.map((hike) => hike.id));
+    return normalizeState({
+        ...state,
+        hikes: state.hikes.map((hike) => (
+            cloudIds.has(hike.id) ? { ...hike, pendingUpload: false } : hike
+        )),
+    });
 }
 
 function newestStamp(state) {
