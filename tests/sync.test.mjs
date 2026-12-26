@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { createTrackerSync } from "../js/cloud-sync.js";
+import { readCloudCollections } from "../js/firebase-backend.js";
 import { firebaseConfig } from "../js/firebase-config.js";
 import {
     applyUiEdits,
@@ -489,6 +490,138 @@ test("repo contract: rules bind Google users and Pages setup matches this projec
     });
     assert.equal(plan.upload, false);
     assert.equal(plan.backup, null);
+});
+
+test("a signed-in cache hike missing from the cloud is not restored unless it is still pending upload", () => {
+    const cloud = {
+        completedChallenges: { 1: true, 2: true, 7: true },
+        completionDates: { 1: "1/1/2026", 2: "2/2/2026", 7: "7/7/2026" },
+        hikes: [
+            { id: "hike_week1", name: "Week 1", weekId: 1, createdAt: 10, updatedAt: 10 },
+            { id: "hike_week2", name: "Week 2", weekId: 2, createdAt: 20, updatedAt: 20 },
+            { id: "hike_week7", name: "Week 7", weekId: 7, createdAt: 30, updatedAt: 30 },
+        ],
+        cloudRead: { progress: true, hikes: true, peakPhotos: true },
+    };
+    const staleCache = {
+        ...cloud,
+        hikes: [
+            ...cloud.hikes,
+            {
+                id: "hike_1796705815109_53nq8l",
+                name: "suuntoapp-Running-2026-11-22T03-43-40Z",
+                date: "22/11/2026",
+                createdAt: 1796705815109,
+                updatedAt: 1796705815109,
+            },
+        ],
+    };
+    const stalePlan = planAccountLoad({
+        guest: { hikes: [] },
+        cache: staleCache,
+        cloud,
+        now: 40,
+        uid: "ada",
+    });
+    assert.deepEqual(stalePlan.state.hikes.map((hike) => hike.id).sort(), ["hike_week1", "hike_week2", "hike_week7"]);
+    assert.equal(stalePlan.state.hikes.some((hike) => hike.id === "hike_1796705815109_53nq8l"), false);
+    assert.equal(stalePlan.upload, false);
+
+    const pending = stampState(cloud, {
+        ...cloud,
+        hikes: [
+            ...cloud.hikes,
+            { id: "hike_local", name: "Just saved", createdAt: 50, updatedAt: 50 },
+        ],
+    }, 50);
+    assert.equal(pending.hikes.find((hike) => hike.id === "hike_local").pendingUpload, true);
+    const pendingPlan = planAccountLoad({
+        guest: { hikes: [] },
+        cache: pending,
+        cloud,
+        now: 60,
+        uid: "ada",
+    });
+    assert.equal(pendingPlan.state.hikes.some((hike) => hike.id === "hike_local"), true);
+    assert.equal(pendingPlan.upload, true);
+    assert.equal(shrinkHikeForCloud(pendingPlan.state.hikes.find((hike) => hike.id === "hike_local")).pendingUpload, undefined);
+});
+
+test("sign-in shows cloud hikes after a denied peakPhotos read and does not revive a stale cache-only hike", async () => {
+    const cloudHikes = [
+        { id: "hike_week1", name: "Week 1", weekId: 1, createdAt: 10, updatedAt: 10 },
+        { id: "hike_week2", name: "Week 2", weekId: 2, createdAt: 20, updatedAt: 20 },
+        { id: "hike_week7", name: "Week 7", weekId: 7, createdAt: 30, updatedAt: 30 },
+    ];
+    const live = harness({
+        stored: {
+            hk100_user_v1_ada: JSON.stringify({
+                completedChallenges: { 1: true, 2: true, 7: true },
+                hikes: [
+                    ...cloudHikes,
+                    { id: "hike_1796705815109_53nq8l", name: "suuntoapp-Running-2026-11-22T03-43-40Z", createdAt: 40, updatedAt: 40 },
+                ],
+            }),
+        },
+        cloud: {
+            completedChallenges: { 1: true, 2: true, 7: true },
+            completionDates: { 1: "1/1/2026", 2: "2/2/2026", 7: "7/7/2026" },
+            hikes: cloudHikes,
+        },
+    });
+    live.backend.readCloud = async () => readCloudCollections({
+        readProgress: async () => ({
+            completedChallenges: { 1: true, 2: true, 7: true },
+            completionDates: { 1: "1/1/2026", 2: "2/2/2026", 7: "7/7/2026" },
+        }),
+        readHikes: async () => cloudHikes,
+        readPeakPhotos: async () => {
+            const error = new Error("Missing or insufficient permissions.");
+            error.code = "permission-denied";
+            throw error;
+        },
+    });
+    await live.sync.start();
+    await live.sync.whenIdle();
+    await live.sync.signInWithGoogle();
+    await live.sync.whenIdle();
+    assert.deepEqual(live.sync.snapshot().state.hikes.map((hike) => hike.id).sort(), ["hike_week1", "hike_week2", "hike_week7"]);
+    assert.equal(live.sync.snapshot().state.completedChallenges["7"], true);
+    assert.equal(live.users.get("ada").state.hikes.some((hike) => hike.id === "hike_1796705815109_53nq8l"), false);
+});
+
+test("guest hikes still merge on first sign-in, and cache peak photos stay when the cloud photo read failed", () => {
+    const guestPlan = planAccountLoad({
+        guest: {
+            hikes: [{ id: "guest-hike", name: "From this phone", createdAt: 12, updatedAt: 12 }],
+        },
+        cache: { hikes: [] },
+        cloud: {
+            hikes: [{ id: "cloud-hike", name: "Already synced", createdAt: 10, updatedAt: 10 }],
+            cloudRead: { progress: true, hikes: true, peakPhotos: true },
+        },
+        now: 20,
+        uid: "ada",
+    });
+    assert.deepEqual(guestPlan.state.hikes.map((hike) => hike.name).sort(), ["Already synced", "From this phone"]);
+    assert.equal(guestPlan.reason, "merged");
+
+    const photoPlan = planAccountLoad({
+        guest: { hikes: [] },
+        cache: {
+            hikes: [{ id: "cloud-hike", name: "Already synced", createdAt: 10, updatedAt: 10 }],
+            peakPhotos: { 2: { photo: "cached-peak", updatedAt: 15 } },
+        },
+        cloud: {
+            hikes: [{ id: "cloud-hike", name: "Already synced", createdAt: 10, updatedAt: 10 }],
+            peakPhotos: {},
+            cloudRead: { progress: true, hikes: true, peakPhotos: false },
+        },
+        now: 20,
+        uid: "ada",
+    });
+    assert.equal(photoPlan.state.peakPhotos["2"].photo, "cached-peak");
+    assert.equal(photoPlan.state.hikes[0].id, "cloud-hike");
 });
 
 function memoryStorage(initial = {}) {
