@@ -161,7 +161,7 @@ test("a walking GPS step reports course, and a short scribble does not invent on
 test("the live Map and Record markers keep their colours and can show a heading cone", () => {
     assert.match(html, /--you-are-here:\s*#007aff/);
     assert.match(html, /function mapLocationIcon\(\) \{\s*return locationDotIcon\('var\(--you-are-here\)'\);/);
-    assert.match(html, /function hikerIcon\(\) \{\s*return locationDotIcon\('var\(--red\)'\);/);
+    assert.match(html, /function hikerIcon\(\) \{\s*return locationDotIcon\('var\(--you-are-here\)'\);/);
     assert.match(html, /current-pos-cone/);
     assert.match(html, /current-pos-heading/);
     assert.match(html, /noteGpsMotion\(position\)/);
