@@ -684,8 +684,8 @@
         }
 
         .peak-card.is-done .peak-week {
-            background: var(--gold);
-            color: var(--navy);
+            background: #15803d;
+            color: var(--cream);
         }
 
         .peak-district {
@@ -3266,9 +3266,9 @@
             
             addTerrainTiles(map);
 
-            trackLayer = L.polyline([], { color: '#c81018', weight: 6, opacity: 0.95, lineCap: 'round', lineJoin: 'round' }).addTo(map);
-            historyRouteLayer = L.polyline([], { color: '#c81018', weight: 6, opacity: 0.95, lineCap: 'round', lineJoin: 'round' }).addTo(map);
-            plannedRouteLayer = L.polyline([], { color: '#c81018', weight: 6, opacity: 0.95, lineCap: 'round', lineJoin: 'round' }).addTo(map);
+            trackLayer = L.polyline([], { color: '#007aff', weight: 6, opacity: 0.95, lineCap: 'round', lineJoin: 'round' }).addTo(map);
+            historyRouteLayer = L.polyline([], { color: '#007aff', weight: 6, opacity: 0.95, lineCap: 'round', lineJoin: 'round' }).addTo(map);
+            plannedRouteLayer = L.polyline([], { color: '#007aff', weight: 6, opacity: 0.95, lineCap: 'round', lineJoin: 'round' }).addTo(map);
             map.getContainer().addEventListener('click', handleMapPopupClick);
             map.on('popupopen', (event) => {
                 const marker = event.popup && event.popup._source;
@@ -3291,7 +3291,7 @@
             if (recordMap.attributionControl) recordMap.attributionControl.setPosition('topleft');
             addTerrainTiles(recordMap);
             recordTrackHalo = L.polyline([], { color: '#fffaf0', weight: 10, opacity: 0.95, lineCap: 'round', lineJoin: 'round' }).addTo(recordMap);
-            recordTrack = L.polyline([], { color: '#c81018', weight: 6, opacity: 1, lineCap: 'round', lineJoin: 'round' }).addTo(recordMap);
+            recordTrack = L.polyline([], { color: '#007aff', weight: 6, opacity: 1, lineCap: 'round', lineJoin: 'round' }).addTo(recordMap);
             document.getElementById('record-zoom-in').addEventListener('click', () => recordMap.zoomIn());
             document.getElementById('record-zoom-out').addEventListener('click', () => recordMap.zoomOut());
             window.map = map;
