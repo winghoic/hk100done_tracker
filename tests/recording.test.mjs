@@ -137,7 +137,7 @@ test("the page rearms recording when it becomes visible again", () => {
     assert.match(html, /--you-are-here:\s*#007aff/);
     assert.match(html, /function mapLocationIcon\(\) \{\s*return locationDotIcon\('var\(--you-are-here\)'\);/);
     assert.match(html, /icon: mapLocationIcon\(\)/);
-    assert.match(html, /function hikerIcon\(\) \{\s*return locationDotIcon\('var\(--red\)'\);/);
+    assert.match(html, /function hikerIcon\(\) \{\s*return locationDotIcon\('var\(--you-are-here\)'\);/);
     assert.match(html, /decideTrackPoint/);
     assert.match(docs, /hk100_active_recording_v1/);
     assert.match(docs, /iPhone Safari/);
