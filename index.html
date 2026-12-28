@@ -841,7 +841,6 @@
             display: grid;
             grid-template-columns: repeat(2, minmax(0, 1fr));
             gap: 8px;
-            margin-bottom: 8px;
         }
 
         .hike-peak-photo {
@@ -1350,6 +1349,14 @@
 
         .btn-photo[aria-disabled="true"] {
             opacity: 0.55;
+        }
+
+        #edit-peak-photo-add {
+            margin-top: 8px;
+        }
+
+        #edit-peak-photo-add.hidden {
+            display: none !important;
         }
 
         .edit-photo-note {
@@ -2002,6 +2009,9 @@
                     <button type="button" id="edit-photo-add" onclick="requestAddPhoto()" class="btn-photo w-full py-3.5 rounded-xl flex items-center justify-center space-x-2">
                         <i class="fa-solid fa-camera"></i> <span id="edit-photo-add-label">Add Photo</span>
                     </button>
+                    <button type="button" id="edit-peak-photo-add" class="btn-photo hidden w-full py-3.5 rounded-xl flex items-center justify-center space-x-2" data-hike-action="peak-photo" onclick="requestAddPeakPhoto()">
+                        <i class="fa-solid fa-camera"></i> <span>Add peak photo</span>
+                    </button>
                     <div id="edit-photo-list" class="edit-photo-list"></div>
                 </div>
                 
@@ -2487,7 +2497,16 @@
                 if (!src) return '';
                 return `<button type="button" class="hike-peak-photo" data-peak-photo="${peak.id}" aria-label="View conquest photo of ${escapeHtml(peak.name)}"><img src="${src}" alt=""><span>${escapeHtml(peak.name)}</span></button>`;
             }).join('');
-            return `<div class="hike-peak-photos">${thumbs ? `<div class="hike-peak-photo-list">${thumbs}</div>` : ''}<button type="button" class="hike-action" data-hike-action="peak-photo" data-hike-id="${escapeHtml(hike.id)}"><i class="fa-solid fa-camera"></i> <span>Add peak photo</span></button></div>`;
+            if (!thumbs) return '';
+            return `<div class="hike-peak-photos"><div class="hike-peak-photo-list">${thumbs}</div></div>`;
+        }
+
+        function renderEditPeakPhotoButton() {
+            const button = document.getElementById('edit-peak-photo-add');
+            if (!button) return;
+            const hike = hikeHistory.find((item) => String(item.id) === String(currentEditId));
+            const peaks = hike ? hikeRoutePeaks(hike) : [];
+            button.classList.toggle('hidden', !peaks.length);
         }
 
         function openPeakPhotoPicker(peakId) {
@@ -4637,6 +4656,7 @@
             renderEditWeekList(hike);
             
             renderEditPhotos();
+            renderEditPeakPhotoButton();
             
             const modal = document.getElementById('edit-modal');
             modal.classList.remove('hidden');
@@ -4648,6 +4668,8 @@
             modal.classList.add('hidden');
             modal.classList.remove('flex');
             document.getElementById('edit-photo-input').value = "";
+            const peakPhotoAdd = document.getElementById('edit-peak-photo-add');
+            if (peakPhotoAdd) peakPhotoAdd.classList.add('hidden');
         };
 
         function editPhotoCount() {
@@ -4708,6 +4730,11 @@
             }
             const input = document.getElementById('edit-photo-input');
             if (input) input.click();
+        };
+
+        window.requestAddPeakPhoto = function() {
+            if (!currentEditId) return;
+            startHikePeakPhotoUpload(currentEditId);
         };
 
         function selectedWeekIdsFromList() {
