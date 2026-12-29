@@ -1,34 +1,134 @@
 import {
     GUEST_STORAGE_KEY,
+    collectStatePhotos,
     emptyState,
     explainAuthError,
     explainSyncError,
     guestStatus,
+    hydrateStatePhotos,
     isFirebaseConfigReady,
     isMeaningfulState,
     isOfflineSyncError,
     isSilentAuthError,
+    mergePhotoBundles,
+    photoBundleHasBytes,
+    photosEqual,
     planAccountLoad,
     readGuestState,
     readUserCache,
     shouldFallbackToRedirect,
     shrinkState,
     stampState,
+    stateHasPhotoBytes,
     statusForPlan,
+    stripStatePhotos,
     userStorageKey,
     writeStoredState,
     applyUiEdits,
 } from "./sync-model.js";
 
+export const PHOTO_DB_NAME = "hk100_photos_v1";
+export const PHOTO_STORE_NAME = "photos";
+
 const UNCONFIGURED_SIGN_IN = "Google sign-in is not configured on this deployment yet, so this button cannot open Google. Hikes stay on this device. The site owner adds a Firebase web config and authorizes winghoic.github.io.";
+
+export function createIndexedDbPhotoStore(indexedDB) {
+    if (!indexedDB || typeof indexedDB.open !== "function") return null;
+    let dbPromise = null;
+    let unavailable = false;
+
+    function open() {
+        if (unavailable) return Promise.resolve(null);
+        if (!dbPromise) {
+            dbPromise = new Promise((resolve) => {
+                let settled = false;
+                const finish = (db) => {
+                    if (settled) return;
+                    settled = true;
+                    resolve(db);
+                };
+                try {
+                    const request = indexedDB.open(PHOTO_DB_NAME, 1);
+                    request.onupgradeneeded = () => {
+                        const db = request.result;
+                        if (!db.objectStoreNames.contains(PHOTO_STORE_NAME)) {
+                            db.createObjectStore(PHOTO_STORE_NAME);
+                        }
+                    };
+                    request.onsuccess = () => finish(request.result);
+                    request.onerror = () => {
+                        unavailable = true;
+                        finish(null);
+                    };
+                    request.onblocked = () => {
+                        unavailable = true;
+                        finish(null);
+                    };
+                } catch {
+                    unavailable = true;
+                    finish(null);
+                }
+            });
+        }
+        return dbPromise;
+    }
+
+    function withStore(mode, work) {
+        return open().then((db) => {
+            if (!db) return { ok: false, value: null };
+            return new Promise((resolve, reject) => {
+                try {
+                    const tx = db.transaction(PHOTO_STORE_NAME, mode);
+                    const store = tx.objectStore(PHOTO_STORE_NAME);
+                    const request = work(store);
+                    tx.oncomplete = () => resolve({
+                        ok: true,
+                        value: request ? request.result : undefined,
+                    });
+                    tx.onerror = () => reject(tx.error || request?.error || new Error("IndexedDB transaction failed"));
+                    tx.onabort = () => reject(tx.error || new Error("IndexedDB transaction aborted"));
+                } catch (error) {
+                    reject(error);
+                }
+            });
+        });
+    }
+
+    return {
+        async available() {
+            return Boolean(await open());
+        },
+        async read(storageKey) {
+            const result = await withStore("readonly", (store) => store.get(String(storageKey)));
+            if (!result.ok) return null;
+            return result.value == null ? { hikes: {}, peaks: {} } : result.value;
+        },
+        async write(storageKey, photos) {
+            const bundle = photos && typeof photos === "object" ? photos : { hikes: {}, peaks: {} };
+            const result = await withStore("readwrite", (store) => store.put(bundle, String(storageKey)));
+            if (!result.ok) throw new Error("IndexedDB is unavailable");
+            const readBack = await this.read(storageKey);
+            if (!photosEqual(readBack, bundle)) {
+                throw new Error("IndexedDB photo write could not be verified");
+            }
+        },
+        async clear(storageKey) {
+            const result = await withStore("readwrite", (store) => store.delete(String(storageKey)));
+            if (!result.ok) throw new Error("IndexedDB is unavailable");
+        },
+    };
+}
 
 export function createTrackerSync({
     config,
     storage,
+    indexedDB,
+    photoStore,
     createBackend,
     now = () => Date.now(),
 } = {}) {
     const configured = isFirebaseConfigReady(config);
+    const photos = photoStore || createIndexedDbPhotoStore(indexedDB);
     let backend = null;
     let mode = "guest";
     let uid = null;
@@ -72,13 +172,85 @@ export function createTrackerSync({
         return run;
     }
 
-    function rememberGuest(next) {
-        writeStoredState(storage, GUEST_STORAGE_KEY, next);
+    async function photoStoreReady() {
+        if (!photos) return false;
+        if (typeof photos.available === "function") {
+            try {
+                return await photos.available();
+            } catch {
+                return false;
+            }
+        }
+        return true;
     }
 
-    function rememberUser(next) {
+    async function readPhotoBundle(key) {
+        if (!(await photoStoreReady())) return null;
+        try {
+            return await photos.read(key);
+        } catch {
+            return null;
+        }
+    }
+
+    async function writePhotoBundle(key, bundle) {
+        if (photoBundleHasBytes(bundle)) await photos.write(key, bundle);
+        else if (typeof photos.clear === "function") await photos.clear(key);
+        else await photos.write(key, { hikes: {}, peaks: {} });
+        const verified = await photos.read(key);
+        if (photoBundleHasBytes(bundle) && !photosEqual(verified, bundle)) {
+            throw new Error("IndexedDB photo write could not be verified");
+        }
+    }
+
+    async function loadLocalState(key, localState) {
+        const local = localState || emptyState();
+        if (!(await photoStoreReady())) return local;
+        const storedPhotos = await readPhotoBundle(key);
+        const localPhotos = collectStatePhotos(local);
+        if (stateHasPhotoBytes(local)) {
+            const merged = mergePhotoBundles(storedPhotos, localPhotos);
+            try {
+                await writePhotoBundle(key, merged);
+                writeStoredState(storage, key, stripStatePhotos(hydrateStatePhotos(local, merged)));
+                return hydrateStatePhotos(local, merged);
+            } catch {
+                return hydrateStatePhotos(local, storedPhotos);
+            }
+        }
+        return storedPhotos ? hydrateStatePhotos(local, storedPhotos) : local;
+    }
+
+    async function saveLocalState(key, next) {
+        if (await photoStoreReady()) {
+            const bundle = collectStatePhotos(next);
+            try {
+                await writePhotoBundle(key, bundle);
+                writeStoredState(storage, key, stripStatePhotos(next));
+                return;
+            } catch {
+                // Keep the previous localStorage behaviour if IndexedDB cannot store the photos.
+            }
+        }
+        writeStoredState(storage, key, next);
+    }
+
+    async function loadGuest() {
+        return loadLocalState(GUEST_STORAGE_KEY, readGuestState(storage));
+    }
+
+    async function loadUserCache() {
+        if (!uid) return emptyState();
+        return loadLocalState(userStorageKey(uid), readUserCache(storage, uid));
+    }
+
+    async function rememberGuest(next) {
+        await saveLocalState(GUEST_STORAGE_KEY, next);
+    }
+
+    async function rememberUser(next) {
         if (!uid) return;
-        writeStoredState(storage, userStorageKey(uid), next);
+        await saveLocalState(userStorageKey(uid), next);
     }
 
     async function applyUser(firebaseUser) {
@@ -92,8 +264,8 @@ export function createTrackerSync({
             uploadedHikeIds = [];
             uploadedPeakPhotoIds = [];
             cloudReadOk = false;
-            state = readGuestState(storage);
-            rememberGuest(state);
+            state = await loadGuest();
+            await rememberGuest(state);
             status = redirectNotice
                 ? { level: "error", message: redirectNotice }
                 : guestStatus(configured);
@@ -109,8 +281,8 @@ export function createTrackerSync({
             email: firebaseUser.email || "",
             photoURL: firebaseUser.photoURL || "",
         };
-        const guest = readGuestState(storage);
-        const cache = readUserCache(storage, uid);
+        const guest = await loadGuest();
+        const cache = await loadUserCache();
         let cloud = emptyState();
         cloudReadOk = false;
         try {
@@ -120,7 +292,7 @@ export function createTrackerSync({
             uploadedPeakPhotoIds = Object.keys(cloud.peakPhotos || {});
         } catch (error) {
             state = isMeaningfulState(cache) ? cache : guest;
-            rememberUser(state);
+            await rememberUser(state);
             status = {
                 level: isOfflineSyncError(error) ? "offline" : "error",
                 message: explainSyncError(error),
@@ -137,7 +309,7 @@ export function createTrackerSync({
             uid,
         });
         state = plan.state;
-        rememberUser(state);
+        await rememberUser(state);
         let synced = true;
         try {
             if (plan.backup) await backend.writeBackup(uid, plan.backup);
@@ -150,7 +322,7 @@ export function createTrackerSync({
                 uploadedHikeIds = state.hikes.map((hike) => hike.id);
                 uploadedPeakPhotoIds = Object.keys(state.peakPhotos || {});
             }
-            if (plan.clearGuest) rememberGuest(emptyState());
+            if (plan.clearGuest) await rememberGuest(emptyState());
             status = statusForPlan(plan, true);
         } catch (error) {
             synced = false;
@@ -171,7 +343,7 @@ export function createTrackerSync({
     async function persistState() {
         if (mode !== "user" || !backend || !uid) {
             try {
-                rememberGuest(state);
+                await rememberGuest(state);
             } catch (error) {
                 status = {
                     level: "error",
@@ -187,7 +359,7 @@ export function createTrackerSync({
             return;
         }
         try {
-            rememberUser(state);
+            await rememberUser(state);
         } catch (error) {
             status = {
                 level: "error",
@@ -225,8 +397,8 @@ export function createTrackerSync({
         snapshot,
         async start() {
             if (!configured) {
-                state = readGuestState(storage);
-                rememberGuest(state);
+                state = await loadGuest();
+                await rememberGuest(state);
                 status = guestStatus(false);
                 emit();
                 return snapshot();
@@ -237,8 +409,8 @@ export function createTrackerSync({
                 backend = null;
             }
             if (!backend) {
-                state = readGuestState(storage);
-                rememberGuest(state);
+                state = await loadGuest();
+                await rememberGuest(state);
                 status = {
                     level: "error",
                     message: "Saved on this device. The cloud sign-in library did not load.",

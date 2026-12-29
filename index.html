@@ -2316,13 +2316,159 @@
             },
         };
 
-        function writeGuestFallback(state) {
+        const PHOTO_DB_NAME = 'hk100_photos_v1';
+        const PHOTO_STORE_NAME = 'photos';
+        const GUEST_PHOTO_KEY = 'hk100_guest_v1';
+
+        function hikePhotoBytes(hike) {
+            if (!hike || typeof hike !== 'object') return [];
+            const extras = Array.isArray(hike.photos) ? hike.photos.filter((item) => typeof item === 'string' && item) : [];
+            if (typeof hike.photo === 'string' && hike.photo) return [hike.photo, ...extras];
+            return extras;
+        }
+
+        function collectFallbackPhotos(state) {
+            const hikes = {};
+            const peaks = {};
+            const list = Array.isArray(state && state.hikes) ? state.hikes : [];
+            for (const hike of list) {
+                const photos = hikePhotoBytes(hike);
+                if (hike && hike.id && photos.length) hikes[String(hike.id)] = photos;
+            }
+            const peakPhotos = state && state.peakPhotos && typeof state.peakPhotos === 'object' ? state.peakPhotos : {};
+            for (const [id, entry] of Object.entries(peakPhotos)) {
+                const photo = entry && typeof entry === 'object' ? entry.photo : entry;
+                if (typeof photo === 'string' && photo) peaks[String(id)] = photo;
+            }
+            return { hikes, peaks };
+        }
+
+        function fallbackPhotosHaveBytes(bundle) {
+            return Boolean(bundle && (
+                Object.keys(bundle.hikes || {}).length || Object.keys(bundle.peaks || {}).length
+            ));
+        }
+
+        function stripFallbackPhotos(state) {
+            const next = cloneTrackerState(state);
+            next.hikes = (next.hikes || []).map((hike) => {
+                const copy = { ...hike, photo: null };
+                delete copy.photos;
+                return copy;
+            });
+            const peakPhotos = {};
+            for (const [id, entry] of Object.entries(next.peakPhotos || {})) {
+                peakPhotos[id] = entry && typeof entry === 'object'
+                    ? { ...entry, photo: null }
+                    : { photo: null, updatedAt: 0, photoOmitted: false };
+            }
+            next.peakPhotos = peakPhotos;
+            return next;
+        }
+
+        function hydrateFallbackPhotos(state, bundle) {
+            const next = cloneTrackerState(state);
+            const photos = bundle && typeof bundle === 'object' ? bundle : { hikes: {}, peaks: {} };
+            next.hikes = (next.hikes || []).map((hike) => {
+                const existing = hikePhotoBytes(hike);
+                const stored = Array.isArray(photos.hikes && photos.hikes[String(hike.id)])
+                    ? photos.hikes[String(hike.id)]
+                    : [];
+                const list = existing.length ? existing : stored.filter((item) => typeof item === 'string' && item);
+                const copy = { ...hike, photo: list[0] || null };
+                if (list.length > 1) copy.photos = list.slice(1);
+                else delete copy.photos;
+                return copy;
+            });
+            const peakPhotos = { ...(next.peakPhotos || {}) };
+            for (const [id, photo] of Object.entries(photos.peaks || {})) {
+                if (typeof photo !== 'string' || !photo) continue;
+                const current = peakPhotos[id];
+                if (current && typeof current === 'object' && current.photo) continue;
+                peakPhotos[id] = {
+                    photo,
+                    updatedAt: current && typeof current === 'object' ? Number(current.updatedAt) || 0 : 0,
+                    photoOmitted: false
+                };
+            }
+            next.peakPhotos = peakPhotos;
+            return next;
+        }
+
+        function openFallbackPhotoDb() {
+            return new Promise((resolve) => {
+                try {
+                    if (!window.indexedDB || typeof window.indexedDB.open !== 'function') {
+                        resolve(null);
+                        return;
+                    }
+                    const request = window.indexedDB.open(PHOTO_DB_NAME, 1);
+                    request.onupgradeneeded = () => {
+                        const db = request.result;
+                        if (!db.objectStoreNames.contains(PHOTO_STORE_NAME)) db.createObjectStore(PHOTO_STORE_NAME);
+                    };
+                    request.onsuccess = () => resolve(request.result);
+                    request.onerror = () => resolve(null);
+                    request.onblocked = () => resolve(null);
+                } catch (err) {
+                    resolve(null);
+                }
+            });
+        }
+
+        function fallbackPhotoTx(mode, work) {
+            return openFallbackPhotoDb().then((db) => {
+                if (!db) return null;
+                return new Promise((resolve, reject) => {
+                    try {
+                        const tx = db.transaction(PHOTO_STORE_NAME, mode);
+                        const store = tx.objectStore(PHOTO_STORE_NAME);
+                        const request = work(store);
+                        tx.oncomplete = () => resolve(request && 'result' in request ? request.result : undefined);
+                        tx.onerror = () => reject(tx.error || new Error('IndexedDB transaction failed'));
+                        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+                    } catch (err) {
+                        reject(err);
+                    }
+                });
+            });
+        }
+
+        async function readFallbackPhotos(key) {
+            try {
+                const value = await fallbackPhotoTx('readonly', (store) => store.get(key));
+                return value && typeof value === 'object' ? value : { hikes: {}, peaks: {} };
+            } catch (err) {
+                return null;
+            }
+        }
+
+        async function writeFallbackPhotos(key, bundle) {
+            await fallbackPhotoTx('readwrite', (store) => store.put(bundle, key));
+            const readBack = await readFallbackPhotos(key);
+            if (!readBack) throw new Error('IndexedDB photo write could not be verified');
+            if (JSON.stringify(readBack) !== JSON.stringify(bundle) && fallbackPhotosHaveBytes(bundle)) {
+                throw new Error('IndexedDB photo write could not be verified');
+            }
+        }
+
+        async function writeGuestFallback(state) {
+            const photos = collectFallbackPhotos(state);
+            try {
+                const db = await openFallbackPhotoDb();
+                if (db) {
+                    if (fallbackPhotosHaveBytes(photos)) await writeFallbackPhotos(GUEST_PHOTO_KEY, photos);
+                    else await fallbackPhotoTx('readwrite', (store) => store.delete(GUEST_PHOTO_KEY));
+                    localStorage.setItem('hk100_guest_v1', JSON.stringify(stripFallbackPhotos(state)));
+                    return;
+                }
+            } catch (err) {}
             try {
                 localStorage.setItem('hk100_guest_v1', JSON.stringify(state));
             } catch (err) {}
         }
 
-        function loadGuestFallback() {
+        async function loadGuestFallback() {
             let next = null;
             try {
                 const primary = localStorage.getItem('hk100_guest_v1');
@@ -2342,8 +2488,24 @@
             } catch (err) {
                 next = null;
             }
-            if (next) window.trackerBridge.replaceState(next);
-            else refreshTrackerViews();
+            if (next) {
+                try {
+                    const storedPhotos = await readFallbackPhotos(GUEST_PHOTO_KEY);
+                    const localPhotos = collectFallbackPhotos(next);
+                    if (fallbackPhotosHaveBytes(localPhotos) && storedPhotos) {
+                        const merged = {
+                            hikes: { ...(storedPhotos.hikes || {}), ...(localPhotos.hikes || {}) },
+                            peaks: { ...(storedPhotos.peaks || {}), ...(localPhotos.peaks || {}) }
+                        };
+                        await writeFallbackPhotos(GUEST_PHOTO_KEY, merged);
+                        localStorage.setItem('hk100_guest_v1', JSON.stringify(stripFallbackPhotos(hydrateFallbackPhotos(next, merged))));
+                        next = hydrateFallbackPhotos(next, merged);
+                    } else if (storedPhotos) {
+                        next = hydrateFallbackPhotos(next, storedPhotos);
+                    }
+                } catch (err) {}
+                window.trackerBridge.replaceState(next);
+            } else refreshTrackerViews();
             const syncEl = document.getElementById('account-sync');
             if (syncEl && !window.trackerSync) {
                 syncEl.textContent = 'Saved on this device. Google sign-in did not load.';
@@ -2362,7 +2524,7 @@
             const payload = { shown: cloneTrackerState(shownState), ui: currentTrackerState() };
             if (!window.__trackerLoaded || !window.trackerSync || typeof window.trackerSync.saveEdit !== 'function') {
                 window.__pendingTrackerEdit = payload;
-                if (window.__trackerLoaded) writeGuestFallback(payload.ui);
+                if (window.__trackerLoaded) return writeGuestFallback(payload.ui);
                 return Promise.resolve();
             }
             return window.trackerSync.saveEdit(payload.shown, payload.ui).then(() => {
@@ -4976,7 +5138,7 @@
 
             if (typeof window.startTrackerSync === 'function') await window.startTrackerSync();
             else {
-                loadGuestFallback();
+                await loadGuestFallback();
                 window.__trackerLoaded = true;
             }
         });

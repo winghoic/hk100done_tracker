@@ -53,6 +53,7 @@ forgetStoredStravaLogin();
 const sync = createTrackerSync({
     config: firebaseConfig,
     storage: window.localStorage,
+    indexedDB: window.indexedDB,
     createBackend: async () => {
         const { createFirebaseBackend } = await import("./firebase-backend.js");
         return createFirebaseBackend(firebaseConfig);
