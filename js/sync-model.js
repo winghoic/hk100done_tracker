@@ -200,6 +200,113 @@ export function writeStoredState(storage, key, state) {
     }
 }
 
+export function emptyPhotoBundle() {
+    return { hikes: {}, peaks: {} };
+}
+
+export function normalizePhotoBundle(input) {
+    const source = input && typeof input === "object" ? input : {};
+    const hikes = {};
+    const peaks = {};
+    const hikeSource = source.hikes && typeof source.hikes === "object" && !Array.isArray(source.hikes)
+        ? source.hikes
+        : {};
+    for (const [id, list] of Object.entries(hikeSource)) {
+        const hikeId = safeId(id);
+        if (!hikeId) continue;
+        const photos = (Array.isArray(list) ? list : [list]).filter(isStoredPhoto);
+        if (photos.length) hikes[hikeId] = photos;
+    }
+    const peakSource = source.peaks && typeof source.peaks === "object" && !Array.isArray(source.peaks)
+        ? source.peaks
+        : {};
+    for (const [id, photo] of Object.entries(peakSource)) {
+        const peakId = canonicalPeakId(id);
+        if (!peakId || !isStoredPhoto(photo)) continue;
+        peaks[peakId] = photo;
+    }
+    return { hikes, peaks };
+}
+
+export function collectStatePhotos(state) {
+    const normalized = normalizeState(state);
+    const hikes = {};
+    for (const hike of normalized.hikes) {
+        const photos = hikePhotoList(hike);
+        if (photos.length) hikes[hike.id] = photos;
+    }
+    const peaks = {};
+    for (const [id, entry] of Object.entries(normalized.peakPhotos || {})) {
+        if (entry?.photo) peaks[id] = entry.photo;
+    }
+    return { hikes, peaks };
+}
+
+export function photoBundleHasBytes(bundle) {
+    const photos = normalizePhotoBundle(bundle);
+    return Object.keys(photos.hikes).length > 0 || Object.keys(photos.peaks).length > 0;
+}
+
+export function stateHasPhotoBytes(state) {
+    return photoBundleHasBytes(collectStatePhotos(state));
+}
+
+export function photosEqual(left, right) {
+    return JSON.stringify(normalizePhotoBundle(left)) === JSON.stringify(normalizePhotoBundle(right));
+}
+
+export function mergePhotoBundles(base, overlay) {
+    const left = normalizePhotoBundle(base);
+    const right = normalizePhotoBundle(overlay);
+    return {
+        hikes: { ...left.hikes, ...right.hikes },
+        peaks: { ...left.peaks, ...right.peaks },
+    };
+}
+
+export function stripStatePhotos(state) {
+    const normalized = normalizeState(state);
+    return normalizeState({
+        ...normalized,
+        hikes: normalized.hikes.map((hike) => {
+            const next = { ...hike, photo: null };
+            delete next.photos;
+            return next;
+        }),
+        peakPhotos: Object.fromEntries(
+            Object.entries(normalized.peakPhotos || {}).map(([id, entry]) => [id, { ...entry, photo: null }])
+        ),
+    });
+}
+
+export function hydrateStatePhotos(state, photos) {
+    const normalized = normalizeState(state);
+    const bundle = normalizePhotoBundle(photos);
+    const hikes = normalized.hikes.map((hike) => {
+        const existing = hikePhotoList(hike);
+        const stored = bundle.hikes[hike.id] || [];
+        const list = existing.length ? existing : stored;
+        const fields = hikePhotoFields(list);
+        return {
+            ...hike,
+            photo: fields.photo,
+            photos: fields.photos,
+            photoOmitted: hike.photoOmitted === true && list.length === 0,
+        };
+    });
+    const peakPhotos = { ...normalized.peakPhotos };
+    for (const [id, photo] of Object.entries(bundle.peaks)) {
+        const current = peakPhotos[id];
+        if (current?.photo) continue;
+        peakPhotos[id] = {
+            photo,
+            updatedAt: current?.updatedAt || 0,
+            photoOmitted: false,
+        };
+    }
+    return normalizeState({ ...normalized, hikes, peakPhotos });
+}
+
 export function mergeByRecency(base, incoming) {
     const left = normalizeState(base);
     const right = normalizeState(incoming);

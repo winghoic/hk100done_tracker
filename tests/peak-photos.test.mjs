@@ -2,16 +2,19 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { createTrackerSync } from "../js/cloud-sync.js";
+import { createIndexedDbPhotoStore, createTrackerSync } from "../js/cloud-sync.js";
 import {
     applyUiEdits,
     cloudDocumentPlan,
+    collectStatePhotos,
     hikePhotoList,
+    hydrateStatePhotos,
     mergeByRecency,
     normalizeState,
     shrinkHikeForCloud,
     shrinkPeakPhotoForCloud,
     stampState,
+    stripStatePhotos,
 } from "../js/sync-model.js";
 
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
@@ -164,6 +167,216 @@ test("guest mode keeps peak photos on this device across a reload", async () => 
     assert.equal(reloaded.snapshot().state.hikes[0].photo, "history-photo");
 });
 
+test("photos already in localStorage move to IndexedDB and still reload", async () => {
+    const hikePhoto = "data:image/jpeg;base64,aaaahike";
+    const peakPhoto = "data:image/jpeg;base64,aaaapeak";
+    const storage = memoryStorage({
+        hk100_guest_v1: JSON.stringify({
+            completedChallenges: { 2: true },
+            completionDates: { 2: "2/2/2026" },
+            hikes: [{ id: "hike_1", name: "Guest ridge", photo: hikePhoto, createdAt: 5 }],
+            peakPhotos: { 2: { photo: peakPhoto, updatedAt: 6 } },
+        }),
+    });
+    const photoStore = memoryPhotoStore();
+    const sync = createTrackerSync({
+        config: { enabled: false },
+        storage,
+        photoStore,
+        createBackend: async () => null,
+    });
+    await sync.start();
+    assert.equal(sync.snapshot().state.hikes[0].photo, hikePhoto);
+    assert.equal(sync.snapshot().state.peakPhotos["2"].photo, peakPhoto);
+    const stored = JSON.parse(storage.getItem("hk100_guest_v1"));
+    assert.equal(stored.hikes[0].photo, null);
+    assert.equal(stored.peakPhotos["2"].photo, null);
+    assert.equal(stored.peakPhotos["2"].updatedAt, 6);
+    assert.deepEqual(collectStatePhotos(sync.snapshot().state), {
+        hikes: { hike_1: [hikePhoto] },
+        peaks: { 2: peakPhoto },
+    });
+    assert.deepEqual(await photoStore.read("hk100_guest_v1"), {
+        hikes: { hike_1: [hikePhoto] },
+        peaks: { 2: peakPhoto },
+    });
+
+    const reloaded = createTrackerSync({
+        config: { enabled: false },
+        storage,
+        photoStore,
+        createBackend: async () => null,
+    });
+    await reloaded.start();
+    assert.equal(reloaded.snapshot().state.hikes[0].photo, hikePhoto);
+    assert.equal(reloaded.snapshot().state.peakPhotos["2"].photo, peakPhoto);
+});
+
+test("a failed IndexedDB copy leaves the localStorage photos in place", async () => {
+    const peakPhoto = "data:image/jpeg;base64,keep-local";
+    const storage = memoryStorage({
+        hk100_guest_v1: JSON.stringify({
+            peakPhotos: { 2: { photo: peakPhoto, updatedAt: 6 } },
+            hikes: [],
+        }),
+    });
+    const photoStore = memoryPhotoStore({ failWrite: true });
+    const sync = createTrackerSync({
+        config: { enabled: false },
+        storage,
+        photoStore,
+        createBackend: async () => null,
+    });
+    await sync.start();
+    assert.equal(sync.snapshot().state.peakPhotos["2"].photo, peakPhoto);
+    assert.equal(JSON.parse(storage.getItem("hk100_guest_v1")).peakPhotos["2"].photo, peakPhoto);
+});
+
+test("saving photos larger than localStorage succeeds when IndexedDB is available", async () => {
+    const storage = quotaStorage(8000);
+    const photoStore = memoryPhotoStore();
+    const sync = createTrackerSync({
+        config: { enabled: false },
+        storage,
+        photoStore,
+        createBackend: async () => null,
+        now: () => 1_700_000_000_000,
+    });
+    await sync.start();
+    const peakPhotos = {};
+    for (let id = 1; id <= 100; id += 1) {
+        peakPhotos[id] = { photo: `peak-${id}-${"p".repeat(80)}` };
+    }
+    const hikePhoto = `hike-${"h".repeat(400)}`;
+    await sync.saveEdit(
+        { completedChallenges: {}, completionDates: {}, hikes: [], peakPhotos: {} },
+        {
+            completedChallenges: { 2: true },
+            completionDates: { 2: "2/2/2026" },
+            hikes: [{ id: "hike_1", name: "Guest ridge", photo: hikePhoto, createdAt: 5 }],
+            peakPhotos,
+        },
+    );
+    assert.equal(sync.snapshot().state.hikes[0].photo, hikePhoto);
+    assert.equal(Object.keys(sync.snapshot().state.peakPhotos).length, 100);
+    assert.equal(sync.snapshot().state.peakPhotos["100"].photo, peakPhotos[100].photo);
+    const stored = JSON.parse(storage.getItem("hk100_guest_v1"));
+    assert.equal(stored.hikes[0].photo, null);
+    assert.equal(stored.peakPhotos["1"].photo, null);
+    assert.ok(storage.getItem("hk100_guest_v1").length < 8000);
+
+    const reloaded = createTrackerSync({
+        config: { enabled: false },
+        storage,
+        photoStore,
+        createBackend: async () => null,
+    });
+    await reloaded.start();
+    assert.equal(reloaded.snapshot().state.hikes[0].photo, hikePhoto);
+    assert.equal(reloaded.snapshot().state.peakPhotos["50"].photo, peakPhotos[50].photo);
+    assert.equal(reloaded.snapshot().state.peakPhotos["100"].photo, peakPhotos[100].photo);
+});
+
+test("without IndexedDB, a photo that does not fit in localStorage is still refused", async () => {
+    const storage = quotaStorage(1800);
+    const sync = createTrackerSync({
+        config: { enabled: false },
+        storage,
+        createBackend: async () => null,
+        now: () => 1_700_000_000_000,
+    });
+    await sync.start();
+    await assert.rejects(
+        () => sync.saveEdit(
+            { completedChallenges: {}, completionDates: {}, hikes: [], peakPhotos: {} },
+            {
+                completedChallenges: {},
+                completionDates: {},
+                hikes: [{ id: "hike_1", name: "Guest ridge", photo: "x".repeat(2000), createdAt: 5 }],
+                peakPhotos: {},
+            },
+        ),
+        (error) => error && error.code === "quota-exceeded",
+    );
+    assert.equal(sync.snapshot().state.hikes.length, 0);
+});
+
+test("signed-in cache photos move to IndexedDB and survive a reload", async () => {
+    const hikePhoto = "data:image/jpeg;base64,cachedhike";
+    const peakPhoto = "data:image/jpeg;base64,cachedpeak";
+    const storage = memoryStorage({
+        hk100_user_v1_ada: JSON.stringify({
+            hikes: [{ id: "cached", name: "Cached ridge", photo: hikePhoto, createdAt: 9, updatedAt: 9 }],
+            peakPhotos: { 2: { photo: peakPhoto, updatedAt: 10 } },
+        }),
+    });
+    const photoStore = memoryPhotoStore();
+    const backend = signedInBackend({
+        hikes: [{ id: "cached", name: "Cached ridge", photo: hikePhoto, createdAt: 9, updatedAt: 9 }],
+        peakPhotos: { 2: { photo: peakPhoto, updatedAt: 10 } },
+    });
+    const sync = createTrackerSync({
+        config: {
+            enabled: true,
+            apiKey: "test-api-key",
+            authDomain: "demo.firebaseapp.com",
+            projectId: "demo",
+            appId: "1:2:web:abc",
+        },
+        storage,
+        photoStore,
+        createBackend: async () => backend,
+        now: () => 1_700_000_000_000,
+    });
+    await sync.start();
+    await sync.whenIdle();
+    await sync.signInWithGoogle();
+    await sync.whenIdle();
+    assert.equal(sync.snapshot().state.hikes[0].photo, hikePhoto);
+    assert.equal(sync.snapshot().state.peakPhotos["2"].photo, peakPhoto);
+    const cached = JSON.parse(storage.getItem("hk100_user_v1_ada"));
+    assert.equal(cached.hikes[0].photo, null);
+    assert.equal(cached.peakPhotos["2"].photo, null);
+    assert.equal((await photoStore.read("hk100_user_v1_ada")).peaks["2"], peakPhoto);
+
+    const reloaded = createTrackerSync({
+        config: {
+            enabled: true,
+            apiKey: "test-api-key",
+            authDomain: "demo.firebaseapp.com",
+            projectId: "demo",
+            appId: "1:2:web:abc",
+        },
+        storage,
+        photoStore,
+        createBackend: async () => signedInBackend({
+            hikes: [{ id: "cached", name: "Cached ridge", createdAt: 9, updatedAt: 9, photo: null, photoOmitted: true }],
+            peakPhotos: { 2: { photo: null, photoOmitted: true, updatedAt: 10 } },
+        }),
+        now: () => 1_700_000_000_000,
+    });
+    await reloaded.start();
+    await reloaded.whenIdle();
+    await reloaded.signInWithGoogle();
+    await reloaded.whenIdle();
+    assert.equal(reloaded.snapshot().state.hikes[0].photo, hikePhoto);
+    assert.equal(reloaded.snapshot().state.peakPhotos["2"].photo, peakPhoto);
+});
+
+test("strip and hydrate keep hike and peak photo bytes out of the metadata copy", () => {
+    const state = normalizeState({
+        hikes: [{ id: "hike_1", photo: "one", photos: ["two"], createdAt: 1 }],
+        peakPhotos: { 3: { photo: "peak", updatedAt: 4 } },
+    });
+    const stripped = stripStatePhotos(state);
+    assert.equal(stripped.hikes[0].photo, null);
+    assert.equal(stripped.peakPhotos["3"].photo, null);
+    const restored = hydrateStatePhotos(stripped, collectStatePhotos(state));
+    assert.deepEqual(hikePhotoList(restored.hikes[0]), ["one", "two"]);
+    assert.equal(restored.peakPhotos["3"].photo, "peak");
+    assert.equal(createIndexedDbPhotoStore(null), null);
+});
+
 test("History asks which route peak a conquest photo belongs to, and the Map only displays it", () => {
     assert.match(html, /id="peak-photo-input"/);
     assert.match(html, /function peakPhotoPopupHtml/);
@@ -185,6 +398,8 @@ test("History asks which route peak a conquest photo belongs to, and the Map onl
     assert.doesNotMatch(popupPhotoCss, /max-height:\s*84px/);
     assert.match(html, /MAX_WIDTH = 800/);
     assert.match(html, /toDataURL\('image\/jpeg', 0\.6\)/);
+    assert.match(html, /hk100_photos_v1/);
+    assert.match(html, /indexedDB/);
     assert.match(html, /class="popup-go"/);
     assert.match(html, /tile\.openstreetmap\.org/);
     assert.match(rules, /match \/peakPhotos\/\{peakId\}/);
@@ -204,5 +419,93 @@ function memoryStorage(initial = {}) {
         removeItem(key) {
             map.delete(key);
         },
+        dump() {
+            return Object.fromEntries(map);
+        },
+    };
+}
+
+function quotaStorage(limit, initial = {}) {
+    const inner = memoryStorage(initial);
+    return {
+        getItem(key) {
+            return inner.getItem(key);
+        },
+        setItem(key, value) {
+            const next = { ...inner.dump(), [key]: String(value) };
+            const size = Object.values(next).reduce((sum, item) => sum + item.length, 0);
+            if (size > limit) {
+                const error = new Error("quota");
+                error.name = "QuotaExceededError";
+                error.code = 22;
+                throw error;
+            }
+            inner.setItem(key, value);
+        },
+        removeItem(key) {
+            inner.removeItem(key);
+        },
+        dump() {
+            return inner.dump();
+        },
+    };
+}
+
+function memoryPhotoStore({ failWrite = false } = {}) {
+    const map = new Map();
+    return {
+        async available() {
+            return true;
+        },
+        async read(key) {
+            return map.has(key) ? structuredClone(map.get(key)) : { hikes: {}, peaks: {} };
+        },
+        async write(key, photos) {
+            if (failWrite) throw new Error("IndexedDB write failed");
+            map.set(key, structuredClone(photos));
+        },
+        async clear(key) {
+            map.delete(key);
+        },
+    };
+}
+
+function signedInBackend(cloud) {
+    const account = {
+        uid: "ada",
+        displayName: "Ada Lovelace",
+        email: "ada@example.com",
+        photoURL: "",
+        providerId: "google.com",
+    };
+    return {
+        current: null,
+        listener: null,
+        emit(user) {
+            this.listener?.(user);
+        },
+        async completeRedirect() {
+            return { error: null };
+        },
+        onAuthStateChanged(callback) {
+            this.listener = callback;
+            queueMicrotask(() => callback(this.current));
+            return () => {
+                if (this.listener === callback) this.listener = null;
+            };
+        },
+        async signInWithGoogle() {
+            this.current = account;
+            this.emit(this.current);
+        },
+        async signOut() {
+            this.current = null;
+            this.emit(null);
+        },
+        async readCloud() {
+            return cloud;
+        },
+        async writeBackup() {},
+        async writeState() {},
     };
 }
