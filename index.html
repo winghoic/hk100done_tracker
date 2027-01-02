@@ -929,12 +929,33 @@
             max-width: 100%;
         }
 
+        .hike-title {
+            display: flex;
+            align-items: flex-start;
+            gap: 8px;
+            min-width: 0;
+        }
+
+        .hike-seq {
+            flex: 0 0 auto;
+            margin-top: 2px;
+            background: var(--gold);
+            color: var(--navy);
+            font-size: 11px;
+            font-weight: 800;
+            letter-spacing: 0.04em;
+            padding: 3px 7px;
+            border-radius: 999px;
+            line-height: 1.2;
+        }
+
         .hike-card h3 {
             font-size: 18px;
             font-weight: 800;
             color: var(--cream);
             margin-bottom: 4px;
             overflow-wrap: anywhere;
+            min-width: 0;
         }
 
         .hike-date {
@@ -4631,6 +4652,19 @@
             if (badgeIcon) badgeIcon.classList.toggle('is-complete', completedPeaks >= 100);
         }
 
+        function hikeSequenceMap(hikes) {
+            const ordered = [...hikes].sort((left, right) => {
+                const byTime = (Number(left.createdAt) || 0) - (Number(right.createdAt) || 0);
+                if (byTime) return byTime;
+                return String(left.id).localeCompare(String(right.id));
+            });
+            const sequences = new Map();
+            ordered.forEach((hike, index) => {
+                sequences.set(String(hike.id), index + 1);
+            });
+            return sequences;
+        }
+
         function renderHistoryList() {
             const container = document.getElementById('history-list');
             if (!container) return;
@@ -4640,8 +4674,11 @@
                 container.innerHTML = '<p class="history-empty">No hikes recorded yet.</p>';
                 return;
             }
+
+            const sequences = hikeSequenceMap(hikeHistory);
             
             hikeHistory.forEach((hike) => {
+                const seq = sequences.get(String(hike.id)) || 0;
                 const safeDuration = Number(hike.duration) || 0;
                 const m = Math.floor(safeDuration / 60);
                 const s = safeDuration % 60;
@@ -4665,10 +4702,14 @@
                 const trackNoteHtml = trackNote ? `<p class="hike-note">${escapeHtml(trackNote)}</p>` : '';
                 const card = document.createElement('div');
                 card.className = "hike-card";
+                card.setAttribute('data-hike-seq', String(seq));
                 card.innerHTML = `
                     <div class="hike-top">
                         <div>
-                            <h3>${escapeHtml(shownHikeName(hike.name) || "Hike Route")}</h3>
+                            <div class="hike-title">
+                                <span class="hike-seq" aria-label="Hike ${seq}">#${seq}</span>
+                                <h3>${escapeHtml(shownHikeName(hike.name) || "Hike Route")}</h3>
+                            </div>
                             <div class="hike-date">
                                 <span>${escapeHtml(displayHikeDate(hike))}</span>
                                 ${weatherHtml}
